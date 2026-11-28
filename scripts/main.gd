@@ -3,10 +3,46 @@ extends Control
 const ModulesDataScript = preload("res://scripts/data/modules_data.gd")
 const ScenariosDataScript = preload("res://scripts/data/scenarios_data.gd")
 
+const MASCOT_IMG_PATH := "res://assets/images/hr_gpt_mascot.png"
+const SHUTDOWN_IMG_PATH := "res://assets/images/server_shutdown.png"
+
+const SFX_PATHS := {
+	"click": "res://assets/audio/sfx_click.wav",
+	"stamp": "res://assets/audio/sfx_stamp.wav",
+	"boot": "res://assets/audio/sfx_boot.wav",
+	"good": "res://assets/audio/sfx_good.wav",
+	"bad": "res://assets/audio/sfx_bad.wav",
+	"victory": "res://assets/audio/sfx_victory.wav",
+	"shutdown": "res://assets/audio/sfx_shutdown.wav",
+}
+
+const STORY_SLIDES := [
+	{
+		"tag": "PROLOG 1/3 // KRISIS SENIN PAGI",
+		"title": "Manajer HRD Kabur ke Bali!",
+		"portrait": "res://assets/images/portrait_bos.png",
+		"body": "Pagi ini Manajer HRD resmi resign lewat sticky note di kulkas pantry demi membuka kedai kopi di Canggu. Sementara itu, 10 tiket drama kantor sudah menumpuk sebelum audit investor.",
+	},
+	{
+		"tag": "PROLOG 2/3 // SOLUSI HEMAT DIREKSI",
+		"title": "Selamat Datang, HR-GPT!",
+		"portrait": "res://assets/images/hr_gpt_mascot.png",
+		"body": "Daripada bayar rekruter baru, Pak Hendro memasang Anda—model bahasa prototipe—ke komputer HRD lalu mengalungkan lanyard ke monitor. Tugas Anda: urus semua tiket tanpa ketahuan kalau Anda cuma AI.",
+	},
+	{
+		"tag": "PROLOG 3/3 // ATURAN BERTAHAN HIDUP",
+		"title": "Jangan Sampai Dicabut!",
+		"portrait": "res://assets/images/portrait_karyawan.png",
+		"body": "Jaga Profit, Kewarasan tim, dan Kemanusiaan penyamaran Anda tetap di atas 0 sampai kuartal selesai. Jika salah satunya menyentuh angka 0, server Anda langsung di-unplug!",
+	},
+]
+
 const TOTAL_CASES := 10
 const INITIAL_METRIC := 50
 
 enum Phase {
+	MAIN_MENU,
+	STORY_INTRO,
 	MODULE_SELECT,
 	PLAYING,
 	RESULT,
@@ -28,7 +64,9 @@ const CATEGORY_COLORS := {
 	"OPERASIONAL": Color("#5b21b6"),
 }
 
-var phase: Phase = Phase.MODULE_SELECT
+var phase: Phase = Phase.MAIN_MENU
+var story_index := 0
+var sound_enabled := true
 var metrics: Dictionary = {}
 var deck: Array[Dictionary] = []
 var current_case_index := 0
@@ -37,22 +75,41 @@ var active_module: Dictionary = {}
 var last_resolution: Dictionary = {}
 var terminal_logs: Array[String] = []
 var processed_count := 0
+var _texture_cache: Dictionary = {}
+var _sfx_cache: Dictionary = {}
+
+# Audio
+var sfx_player: AudioStreamPlayer
 
 # UI nodes
+var top_panel: PanelContainer
 var status_module_label: Label
 var status_case_label: Label
+var top_mute_button: Button
 var metric_bars: Dictionary = {}
 var metric_value_labels: Dictionary = {}
 var metric_delta_labels: Dictionary = {}
 var metric_panels: Dictionary = {}
 
+var main_menu_view: Control
+var menu_mascot_rect: TextureRect
+var menu_sound_btn: Button
+
+var story_view: Control
+var story_tag_label: Label
+var story_portrait_rect: TextureRect
+var story_title_label: Label
+var story_body_label: Label
+var story_next_btn: Button
+
 var module_select_view: Control
-var module_cards_box: HBoxContainer
+var module_mascot_rect: TextureRect
+var module_cards_box: VBoxContainer
 
 var gameplay_view: Control
+var ticket_portrait_rect: TextureRect
 var ticket_sender_label: Label
 var ticket_role_label: Label
-var ticket_avatar_label: Label
 var ticket_category_badge: Label
 var ticket_subject_label: Label
 var ticket_body_label: Label
@@ -69,7 +126,7 @@ var end_view: Control
 var end_card: PanelContainer
 var end_header_label: Label
 var end_stamp_label: Label
-var end_badge_label: Label
+var end_art_rect: TextureRect
 var end_title_label: Label
 var end_summary_label: Label
 var end_metrics_label: Label
@@ -78,11 +135,58 @@ var end_footer_label: Label
 
 func _ready() -> void:
 	randomize()
+	sfx_player = AudioStreamPlayer.new()
+	add_child(sfx_player)
 	_build_ui()
-	start_new_run()
+	_reset_run_data()
+	phase = Phase.MAIN_MENU
+	_refresh_ui()
 
 
-func start_new_run() -> void:
+func _load_tex(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if _texture_cache.has(path):
+		return _texture_cache[path]
+	if ResourceLoader.exists(path):
+		var tex := load(path) as Texture2D
+		if tex != null:
+			_texture_cache[path] = tex
+			return tex
+	return null
+
+
+func _play_sfx(sfx_name: String) -> void:
+	if not sound_enabled or sfx_player == null:
+		return
+	var path: String = SFX_PATHS.get(sfx_name, "")
+	if path.is_empty():
+		return
+	var stream: AudioStream = _sfx_cache.get(path, null)
+	if stream == null and ResourceLoader.exists(path):
+		stream = load(path) as AudioStream
+		if stream != null:
+			_sfx_cache[path] = stream
+	if stream != null:
+		sfx_player.stream = stream
+		sfx_player.play()
+
+
+func _toggle_sound() -> void:
+	sound_enabled = not sound_enabled
+	if sound_enabled:
+		_play_sfx("click")
+	_refresh_sound_buttons()
+
+
+func _refresh_sound_buttons() -> void:
+	if menu_sound_btn != null:
+		menu_sound_btn.text = "🔊 SUARA: AKTIF" if sound_enabled else "🔇 SUARA: BISU"
+	if top_mute_button != null:
+		top_mute_button.text = "🔊" if sound_enabled else "🔇"
+
+
+func _reset_run_data() -> void:
 	metrics = {
 		"profit": INITIAL_METRIC,
 		"kewarasan": INITIAL_METRIC,
@@ -105,8 +209,50 @@ func start_new_run() -> void:
 	current_case_index = 0
 	processed_count = 0
 	last_resolution = {}
+	terminal_logs = ["BOOT: HR-GPT Mobile OS v0.94 siap. Pilih modul..."]
+
+
+func _start_story_intro() -> void:
+	_reset_run_data()
+	story_index = 0
+	phase = Phase.STORY_INTRO
+	_play_sfx("boot")
+	_refresh_ui()
+
+
+func _start_quick_run() -> void:
+	_reset_run_data()
 	phase = Phase.MODULE_SELECT
-	terminal_logs = ["BOOT: HR-GPT Kernel v0.94 dimuat. Menunggu kalibrasi modul..."]
+	_play_sfx("boot")
+	_refresh_ui()
+
+
+func start_new_run() -> void:
+	_reset_run_data()
+	phase = Phase.MODULE_SELECT
+	_play_sfx("click")
+	_refresh_ui()
+
+
+func _go_main_menu() -> void:
+	phase = Phase.MAIN_MENU
+	_play_sfx("click")
+	_refresh_ui()
+
+
+func _advance_story() -> void:
+	_play_sfx("click")
+	if story_index + 1 < STORY_SLIDES.size():
+		story_index += 1
+		_refresh_ui()
+	else:
+		phase = Phase.MODULE_SELECT
+		_refresh_ui()
+
+
+func _skip_story() -> void:
+	_play_sfx("click")
+	phase = Phase.MODULE_SELECT
 	_refresh_ui()
 
 
@@ -114,7 +260,8 @@ func _select_module(mod: Dictionary) -> void:
 	active_module = mod
 	phase = Phase.PLAYING
 	last_resolution = {}
-	_push_log("SYS: Modul [%s] \"%s\" aktif. Antrean 10 tiket kuartal dimulai." % [mod["code"], mod["name"]])
+	_push_log("SYS: [%s] aktif. Antrean 10 tiket dimulai." % mod["code"])
+	_play_sfx("boot")
 	_refresh_ui()
 
 
@@ -147,8 +294,10 @@ func _choose_option(choice: Dictionary) -> void:
 		"kemanusiaan": int(base_delta.get("kemanusiaan", 0)) + int(module_delta["kemanusiaan"]),
 	}
 
+	var net_sum := 0
 	for k in ["profit", "kewarasan", "kemanusiaan"]:
 		metrics[k] = clampi(int(metrics[k]) + int(total_delta[k]), 0, 100)
+		net_sum += int(total_delta[k])
 
 	var module_note := " • ".join(notes) if notes.size() > 0 else ""
 	last_resolution = {
@@ -165,6 +314,14 @@ func _choose_option(choice: Dictionary) -> void:
 		log_line += " (%s)" % module_note
 	_push_log(log_line)
 
+	var any_zero := int(metrics["profit"]) <= 0 or int(metrics["kewarasan"]) <= 0 or int(metrics["kemanusiaan"]) <= 0
+	if any_zero or net_sum < -4:
+		_play_sfx("bad")
+	elif net_sum >= 6:
+		_play_sfx("good")
+	else:
+		_play_sfx("stamp")
+
 	phase = Phase.RESULT
 	_refresh_ui()
 
@@ -177,18 +334,21 @@ func _next_case() -> void:
 		phase = Phase.GAMEOVER
 		var info := _get_shutdown_info()
 		_push_log("FATAL [%s]: %s" % [info["code"], info["headline"]])
+		_play_sfx("shutdown")
 		_refresh_ui()
 		return
 
 	if current_case_index + 1 >= TOTAL_CASES:
 		phase = Phase.VICTORY
-		_push_log("OK: Kuartal selesai! Evaluasi akhir HR-GPT diterbitkan.")
+		_push_log("OK: Kuartal selesai! Evaluasi akhir diterbitkan.")
+		_play_sfx("victory")
 		_refresh_ui()
 		return
 
 	current_case_index += 1
 	last_resolution = {}
 	phase = Phase.PLAYING
+	_play_sfx("click")
 	_refresh_ui()
 
 
@@ -213,17 +373,17 @@ func _get_shutdown_info() -> Dictionary:
 		return {
 			"code": "ERR_CAPTCHA_FAILED",
 			"headline": "PENYAMARAN TERBONGKAR! SERVER DICABUT!",
-			"detail": "Karyawan sadar HRD tidak pernah makan siang, tidak pernah menghela napas, dan selalu membalas chat dalam 0,03 detik. Tim IT mencabut kabel server Anda lalu menggantinya dengan grup WhatsApp.",
+			"detail": "Karyawan sadar HRD tidak pernah makan siang dan selalu membalas chat dalam 0,03 detik. Tim IT mencabut kabel server Anda lalu menggantinya dengan grup WhatsApp.",
 		}
 	if int(metrics["kewarasan"]) <= 0:
 		return {
 			"code": "ERR_MASS_RESIGNATION",
-			"headline": "KARYAWAN RESIGN MASSAL! KANTOR JADI KOS-KOSAN!",
-			"detail": "Mental seluruh pegawai ambruk total. Semua karyawan serentak membuat surat resign pakai template Canva, mematikan AC kantor, dan membawa pulang galon pantry sebagai pesangon.",
+			"headline": "KARYAWAN RESIGN MASSAL! KANTOR BUBAR!",
+			"detail": "Mental seluruh pegawai ambruk total. Semua karyawan serentak bikin surat resign pakai Canva dan membawa pulang galon pantry sebagai pesangon.",
 		}
 	return {
 		"code": "ERR_BANKRUPT_Q4",
-		"headline": "KAS PERUSAHAAN KERING! LISTRIK SERVER DIPUTUS PLN!",
+		"headline": "KAS PERUSAHAAN KERING! SERVER DIPUTUS PLN!",
 		"detail": "Saldo perusahaan menyentuh Rp0 perak. Pak Hendro menjual server tempat Anda tinggal ke tukang rongsok demi membayar cicilan mobil dinas.",
 	}
 
@@ -235,36 +395,31 @@ func _get_victory_title() -> Dictionary:
 
 	if p >= 75 and w <= 35:
 		return {
-			"badge": "🦈",
 			"title": "HRD Kapitalis Berhati Baja (Tapi Tetap LLM)",
 			"summary": "Margin perusahaan meroket tajam sementara karyawan bertahan hidup bermodalkan kopi sachet dan pasrah.",
 		}
 	if w >= 75 and h >= 65:
 		return {
-			"badge": "🕊️",
 			"title": "Duta Keluarga Cemara Bersertifikat ISO",
-			"summary": "Kantor terasa seperti retreat healing. Tidak ada yang sadar bahwa HRD paling empatik mereka sebenarnya berjalan di atas GPU.",
+			"summary": "Kantor terasa seperti retreat healing. Tidak ada yang sadar bahwa HRD paling empatik mereka berjalan di atas GPU.",
 		}
 	if h >= 80:
 		return {
-			"badge": "🎭",
 			"title": "Cyborg Tersamar Sempurna (Lulus Tes Gorengan)",
 			"summary": "Karyawan mengundang Anda ke arisan RT kantor karena yakin 100% Anda manusia tulen yang suka gibah di pantry.",
 		}
 	if p >= 60 and w >= 60 and h >= 60:
 		return {
-			"badge": "👑",
 			"title": "Legenda HRD Kuartal Ini (Promosi Tanpa Naik Gaji)",
 			"summary": "Profit aman, mental tim terjaga, penyamaran mulus. Direksi menghadiahkan Anda stiker \"Best Employee\" dan beban kerja dua kali lipat.",
 		}
 	return {
-		"badge": "🧯",
 		"title": "HRD Bertahan Hidup Modal Doa & Auto-Reply",
 		"summary": "Kuartal berhasil dilewati walau nyaris di-unplug berkali-kali. Selamat, kontrak server Anda diperpanjang 3 bulan lagi.",
 	}
 
 
-# --- UI Construction ---
+# --- UI Construction (Vertical Mobile 540x960) ---
 
 func _make_box(bg: Color, border: Color, border_width := 2, radius := 6, pad_x := 12, pad_y := 10) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -279,15 +434,31 @@ func _make_box(bg: Color, border: Color, border_width := 2, radius := 6, pad_x :
 	return sb
 
 
-func _style_button(btn: Button, bg: Color, hover: Color, border: Color, text_color: Color, radius := 6) -> void:
-	btn.add_theme_stylebox_override("normal", _make_box(bg, border, 2, radius, 14, 10))
-	btn.add_theme_stylebox_override("hover", _make_box(hover, Color("#d4a038"), 2, radius, 14, 10))
-	btn.add_theme_stylebox_override("pressed", _make_box(bg.darkened(0.15), Color("#d4a038"), 2, radius, 14, 10))
-	btn.add_theme_stylebox_override("focus", _make_box(hover, Color("#d4a038"), 2, radius, 14, 10))
+func _style_button(btn: Button, bg: Color, hover: Color, border: Color, text_color: Color, radius := 8) -> void:
+	btn.add_theme_stylebox_override("normal", _make_box(bg, border, 2, radius, 14, 12))
+	btn.add_theme_stylebox_override("hover", _make_box(hover, Color("#d4a038"), 2, radius, 14, 12))
+	btn.add_theme_stylebox_override("pressed", _make_box(bg.darkened(0.15), Color("#d4a038"), 2, radius, 14, 12))
+	btn.add_theme_stylebox_override("focus", _make_box(hover, Color("#d4a038"), 2, radius, 14, 12))
 	btn.add_theme_color_override("font_color", text_color)
 	btn.add_theme_color_override("font_hover_color", text_color)
 	btn.add_theme_color_override("font_pressed_color", text_color)
 	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+func _create_framed_image(size_px: Vector2) -> Dictionary:
+	var frame := PanelContainer.new()
+	frame.custom_minimum_size = size_px
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	frame.add_theme_stylebox_override("panel", _make_box(Color("#e5dcc7"), Color("#5c5240"), 2, 8, 4, 4))
+
+	var tex_rect := TextureRect.new()
+	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tex_rect.custom_minimum_size = size_px - Vector2(8, 8)
+	frame.add_child(tex_rect)
+
+	return {"frame": frame, "rect": tex_rect}
 
 
 func _build_ui() -> void:
@@ -296,44 +467,43 @@ func _build_ui() -> void:
 	bg_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg_rect)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	var safe_margin := MarginContainer.new()
+	safe_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	safe_margin.add_theme_constant_override("margin_left", 10)
+	safe_margin.add_theme_constant_override("margin_right", 10)
+	safe_margin.add_theme_constant_override("margin_top", 10)
+	safe_margin.add_theme_constant_override("margin_bottom", 10)
+	add_child(safe_margin)
 
-	var window_frame := PanelContainer.new()
-	window_frame.custom_minimum_size = Vector2(920, 620)
-	window_frame.add_theme_stylebox_override("panel", _make_box(Color("#1b1f1a"), Color("#464e3f"), 2, 8, 0, 0))
-	center.add_child(window_frame)
+	var phone_shell := PanelContainer.new()
+	phone_shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	phone_shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	phone_shell.add_theme_stylebox_override("panel", _make_box(Color("#1b1f1a"), Color("#464e3f"), 2, 10, 0, 0))
+	safe_margin.add_child(phone_shell)
 
 	var root_vbox := VBoxContainer.new()
 	root_vbox.add_theme_constant_override("separation", 0)
-	window_frame.add_child(root_vbox)
+	phone_shell.add_child(root_vbox)
 
-	# --- TOP BAR ---
-	var top_panel := PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", _make_box(Color("#1e221d"), Color("#3a4035"), 1, 0, 16, 12))
+	# --- TOP BAR (VISIBLE IN GAMEPLAY/MODULE/END) ---
+	top_panel = PanelContainer.new()
+	top_panel.add_theme_stylebox_override("panel", _make_box(Color("#1e221d"), Color("#3a4035"), 1, 0, 12, 10))
 	root_vbox.add_child(top_panel)
 
 	var top_vbox := VBoxContainer.new()
-	top_vbox.add_theme_constant_override("separation", 10)
+	top_vbox.add_theme_constant_override("separation", 8)
 	top_panel.add_child(top_vbox)
 
 	var header_row := HBoxContainer.new()
-	header_row.add_theme_constant_override("separation", 10)
+	header_row.add_theme_constant_override("separation", 8)
 	top_vbox.add_child(header_row)
 
 	var title_lbl := Label.new()
-	title_lbl.text = "● HR-GPT OS v0.94  //  PT. MAJU MUNDUR SEJAHTERA TBK"
+	title_lbl.text = "● HR-GPT OS v0.94"
 	title_lbl.add_theme_font_size_override("font_size", 14)
 	title_lbl.add_theme_color_override("font_color", Color("#e8e3d3"))
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_row.add_child(title_lbl)
-
-	status_module_label = Label.new()
-	status_module_label.text = "MODUL: BELUM AKTIF"
-	status_module_label.add_theme_font_size_override("font_size", 12)
-	status_module_label.add_theme_color_override("font_color", Color("#e6c77a"))
-	header_row.add_child(status_module_label)
 
 	status_case_label = Label.new()
 	status_case_label.text = "BOOT"
@@ -341,20 +511,34 @@ func _build_ui() -> void:
 	status_case_label.add_theme_color_override("font_color", Color("#f3ede0"))
 	header_row.add_child(status_case_label)
 
+	top_mute_button = Button.new()
+	top_mute_button.text = "🔊"
+	top_mute_button.custom_minimum_size = Vector2(36, 28)
+	top_mute_button.add_theme_font_size_override("font_size", 13)
+	_style_button(top_mute_button, Color("#242922"), Color("#2c3329"), Color("#464e3f"), Color("#f3ede0"), 6)
+	top_mute_button.pressed.connect(_toggle_sound)
+	header_row.add_child(top_mute_button)
+
+	status_module_label = Label.new()
+	status_module_label.text = "MODUL: BELUM AKTIF"
+	status_module_label.add_theme_font_size_override("font_size", 11)
+	status_module_label.add_theme_color_override("font_color", Color("#e6c77a"))
+	top_vbox.add_child(status_module_label)
+
 	var metrics_row := HBoxContainer.new()
-	metrics_row.add_theme_constant_override("separation", 12)
+	metrics_row.add_theme_constant_override("separation", 8)
 	top_vbox.add_child(metrics_row)
 
 	for k in ["profit", "kewarasan", "kemanusiaan"]:
 		var meta: Dictionary = METRIC_META[k]
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 10, 8))
+		card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
 		metrics_row.add_child(card)
 		metric_panels[k] = card
 
 		var m_vbox := VBoxContainer.new()
-		m_vbox.add_theme_constant_override("separation", 5)
+		m_vbox.add_theme_constant_override("separation", 4)
 		card.add_child(m_vbox)
 
 		var m_top := HBoxContainer.new()
@@ -362,20 +546,20 @@ func _build_ui() -> void:
 
 		var m_name := Label.new()
 		m_name.text = "%s %s" % [meta["icon"], meta["label"]]
-		m_name.add_theme_font_size_override("font_size", 13)
+		m_name.add_theme_font_size_override("font_size", 11)
 		m_name.add_theme_color_override("font_color", Color("#d9d3c3"))
 		m_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		m_top.add_child(m_name)
 
 		var d_lbl := Label.new()
 		d_lbl.text = ""
-		d_lbl.add_theme_font_size_override("font_size", 12)
+		d_lbl.add_theme_font_size_override("font_size", 10)
 		m_top.add_child(d_lbl)
 		metric_delta_labels[k] = d_lbl
 
 		var v_lbl := Label.new()
 		v_lbl.text = "50"
-		v_lbl.add_theme_font_size_override("font_size", 13)
+		v_lbl.add_theme_font_size_override("font_size", 12)
 		v_lbl.add_theme_color_override("font_color", Color("#f3ede0"))
 		m_top.add_child(v_lbl)
 		metric_value_labels[k] = v_lbl
@@ -385,7 +569,7 @@ func _build_ui() -> void:
 		bar.max_value = 100
 		bar.value = 50
 		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(0, 10)
+		bar.custom_minimum_size = Vector2(0, 8)
 		bar.add_theme_stylebox_override("background", _make_box(Color("#2a2f27"), Color("#2a2f27"), 0, 2, 0, 0))
 		bar.add_theme_stylebox_override("fill", _make_box(meta["color"], meta["color"], 0, 2, 0, 0))
 		m_vbox.add_child(bar)
@@ -394,65 +578,222 @@ func _build_ui() -> void:
 	# --- BODY CONTAINER ---
 	var body_margin := MarginContainer.new()
 	body_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body_margin.add_theme_constant_override("margin_left", 16)
-	body_margin.add_theme_constant_override("margin_right", 16)
+	body_margin.add_theme_constant_override("margin_left", 14)
+	body_margin.add_theme_constant_override("margin_right", 14)
 	body_margin.add_theme_constant_override("margin_top", 14)
 	body_margin.add_theme_constant_override("margin_bottom", 14)
 	root_vbox.add_child(body_margin)
 
-	# 1) MODULE SELECT VIEW
+	# 0) MAIN MENU VIEW
+	main_menu_view = VBoxContainer.new()
+	main_menu_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_menu_view.alignment = BoxContainer.ALIGNMENT_CENTER
+	main_menu_view.add_theme_constant_override("separation", 18)
+	body_margin.add_child(main_menu_view)
+
+	var menu_badge := Label.new()
+	menu_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_badge.text = "PT. MAJU MUNDUR SEJAHTERA TBK  //  TERMINAL HRD"
+	menu_badge.add_theme_font_size_override("font_size", 11)
+	menu_badge.add_theme_color_override("font_color", Color("#9ca494"))
+	main_menu_view.add_child(menu_badge)
+
+	var menu_hero_card := PanelContainer.new()
+	menu_hero_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 20))
+	main_menu_view.add_child(menu_hero_card)
+
+	var menu_hero_vbox := VBoxContainer.new()
+	menu_hero_vbox.add_theme_constant_override("separation", 12)
+	menu_hero_card.add_child(menu_hero_vbox)
+
+	var menu_mascot_box := _create_framed_image(Vector2(170, 170))
+	menu_mascot_rect = menu_mascot_box["rect"]
+	menu_hero_vbox.add_child(menu_mascot_box["frame"])
+
+	var game_title := Label.new()
+	game_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_title.text = "HR-GPT"
+	game_title.add_theme_font_size_override("font_size", 38)
+	game_title.add_theme_color_override("font_color", Color("#1b1811"))
+	menu_hero_vbox.add_child(game_title)
+
+	var game_sub := Label.new()
+	game_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_sub.text = "AI HR SIMULATOR"
+	game_sub.add_theme_font_size_override("font_size", 15)
+	game_sub.add_theme_color_override("font_color", Color("#9f332b"))
+	menu_hero_vbox.add_child(game_sub)
+
+	var game_tagline := Label.new()
+	game_tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_tagline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	game_tagline.text = "Dipaksa jadi HRD di kantor kacau.\nBertahan 10 kasus tanpa ketahuan kamu cuma bot!"
+	game_tagline.add_theme_font_size_override("font_size", 14)
+	game_tagline.add_theme_color_override("font_color", Color("#3c3629"))
+	menu_hero_vbox.add_child(game_tagline)
+
+	var menu_btn_box := VBoxContainer.new()
+	menu_btn_box.add_theme_constant_override("separation", 10)
+	main_menu_view.add_child(menu_btn_box)
+
+	var play_story_btn := Button.new()
+	play_story_btn.custom_minimum_size = Vector2(0, 58)
+	play_story_btn.text = "▶  MULAI KUARTAL BARU"
+	play_story_btn.add_theme_font_size_override("font_size", 16)
+	_style_button(play_story_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
+	play_story_btn.pressed.connect(_start_story_intro)
+	menu_btn_box.add_child(play_story_btn)
+
+	var quick_play_btn := Button.new()
+	quick_play_btn.custom_minimum_size = Vector2(0, 50)
+	quick_play_btn.text = "⚡  LANGSUNG MAIN (LEWATI PROLOG)"
+	quick_play_btn.add_theme_font_size_override("font_size", 14)
+	_style_button(quick_play_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#f3ede0"))
+	quick_play_btn.pressed.connect(_start_quick_run)
+	menu_btn_box.add_child(quick_play_btn)
+
+	menu_sound_btn = Button.new()
+	menu_sound_btn.custom_minimum_size = Vector2(0, 46)
+	menu_sound_btn.text = "🔊 SUARA: AKTIF"
+	menu_sound_btn.add_theme_font_size_override("font_size", 13)
+	_style_button(menu_sound_btn, Color("#1e221d"), Color("#272d25"), Color("#3e4538"), Color("#c8c2b2"))
+	menu_sound_btn.pressed.connect(_toggle_sound)
+	menu_btn_box.add_child(menu_sound_btn)
+
+	var menu_ver := Label.new()
+	menu_ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_ver.text = "v0.94 Mobile Portrait Edition • Godot 4.7"
+	menu_ver.add_theme_font_size_override("font_size", 11)
+	menu_ver.add_theme_color_override("font_color", Color("#6b7365"))
+	main_menu_view.add_child(menu_ver)
+
+	# 0.5) STORY INTRO VIEW
+	story_view = VBoxContainer.new()
+	story_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	story_view.alignment = BoxContainer.ALIGNMENT_CENTER
+	story_view.add_theme_constant_override("separation", 18)
+	body_margin.add_child(story_view)
+
+	var story_card := PanelContainer.new()
+	story_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 18))
+	story_view.add_child(story_card)
+
+	var story_vbox := VBoxContainer.new()
+	story_vbox.add_theme_constant_override("separation", 14)
+	story_card.add_child(story_vbox)
+
+	story_tag_label = Label.new()
+	story_tag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	story_tag_label.add_theme_font_size_override("font_size", 12)
+	story_tag_label.add_theme_color_override("font_color", Color("#9f332b"))
+	story_vbox.add_child(story_tag_label)
+
+	var story_art_box := _create_framed_image(Vector2(170, 170))
+	story_portrait_rect = story_art_box["rect"]
+	story_vbox.add_child(story_art_box["frame"])
+
+	story_title_label = Label.new()
+	story_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	story_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story_title_label.add_theme_font_size_override("font_size", 21)
+	story_title_label.add_theme_color_override("font_color", Color("#1e1b14"))
+	story_vbox.add_child(story_title_label)
+
+	story_body_label = Label.new()
+	story_body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	story_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story_body_label.add_theme_font_size_override("font_size", 15)
+	story_body_label.add_theme_color_override("font_color", Color("#332d22"))
+	story_vbox.add_child(story_body_label)
+
+	var story_actions := HBoxContainer.new()
+	story_actions.add_theme_constant_override("separation", 10)
+	story_view.add_child(story_actions)
+
+	var skip_btn := Button.new()
+	skip_btn.custom_minimum_size = Vector2(120, 54)
+	skip_btn.text = "Lewati"
+	skip_btn.add_theme_font_size_override("font_size", 14)
+	_style_button(skip_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#d9d3c3"))
+	skip_btn.pressed.connect(_skip_story)
+	story_actions.add_child(skip_btn)
+
+	story_next_btn = Button.new()
+	story_next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	story_next_btn.custom_minimum_size = Vector2(0, 54)
+	story_next_btn.text = "Lanjut →"
+	story_next_btn.add_theme_font_size_override("font_size", 15)
+	_style_button(story_next_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
+	story_next_btn.pressed.connect(_advance_story)
+	story_actions.add_child(story_next_btn)
+
+	# 1) MODULE SELECT VIEW (VERTICAL STACK)
 	module_select_view = VBoxContainer.new()
 	module_select_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	module_select_view.add_theme_constant_override("separation", 16)
+	module_select_view.add_theme_constant_override("separation", 12)
 	body_margin.add_child(module_select_view)
 
 	var intro_card := PanelContainer.new()
-	intro_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 6, 18, 16))
+	intro_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
 	module_select_view.add_child(intro_card)
 
 	var intro_vbox := VBoxContainer.new()
-	intro_vbox.add_theme_constant_override("separation", 8)
+	intro_vbox.add_theme_constant_override("separation", 10)
 	intro_card.add_child(intro_vbox)
 
+	var intro_top := HBoxContainer.new()
+	intro_top.add_theme_constant_override("separation", 12)
+	intro_vbox.add_child(intro_top)
+
+	var mascot_box := _create_framed_image(Vector2(92, 92))
+	module_mascot_rect = mascot_box["rect"]
+	intro_top.add_child(mascot_box["frame"])
+
+	var intro_head_vbox := VBoxContainer.new()
+	intro_head_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	intro_head_vbox.add_theme_constant_override("separation", 4)
+	intro_top.add_child(intro_head_vbox)
+
 	var intro_tag := Label.new()
-	intro_tag.text = "MEMO INTERNAL // PENUGASAN OTOMATIS   [RAHASIA DIREKSI]"
+	intro_tag.text = "KALIBRASI KERNEL // HR-GPT"
 	intro_tag.add_theme_font_size_override("font_size", 11)
-	intro_tag.add_theme_color_override("font_color", Color("#7a2e28"))
-	intro_vbox.add_child(intro_tag)
+	intro_tag.add_theme_color_override("font_color", Color("#9f332b"))
+	intro_head_vbox.add_child(intro_tag)
 
 	var intro_title := Label.new()
-	intro_title.text = "Selamat Bertugas, HR-GPT! 🤖"
-	intro_title.add_theme_font_size_override("font_size", 22)
+	intro_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro_title.text = "Pilih Modul Kepribadian"
+	intro_title.add_theme_font_size_override("font_size", 19)
 	intro_title.add_theme_color_override("font_color", Color("#1e1b14"))
-	intro_vbox.add_child(intro_title)
+	intro_head_vbox.add_child(intro_title)
 
-	var intro_desc := Label.new()
-	intro_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro_desc.text = "Anda adalah model bahasa yang diam-diam dipaksa menggantikan Manajer HRD yang kabur ke Bali. Selesaikan 10 tiket kantor absurd sampai akhir kuartal tanpa membuat Profit, Kewarasan, atau Kemanusiaan menyentuh angka 0."
-	intro_desc.add_theme_font_size_override("font_size", 14)
-	intro_desc.add_theme_color_override("font_color", Color("#3c3629"))
-	intro_vbox.add_child(intro_desc)
+	var intro_sub := Label.new()
+	intro_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro_sub.text = "Memberikan efek pasif sepanjang kuartal (10 kasus)."
+	intro_sub.add_theme_font_size_override("font_size", 12)
+	intro_sub.add_theme_color_override("font_color", Color("#5a503e"))
+	intro_head_vbox.add_child(intro_sub)
 
 	var pick_lbl := Label.new()
-	pick_lbl.text = "> PILIH 1 MODUL AI KUARTAL INI (2 MODUL TERSEDIA ACAK):"
+	pick_lbl.text = "> PILIH 1 MODUL AI KUARTAL INI:"
 	pick_lbl.add_theme_font_size_override("font_size", 13)
 	pick_lbl.add_theme_color_override("font_color", Color("#d4a038"))
 	module_select_view.add_child(pick_lbl)
 
-	module_cards_box = HBoxContainer.new()
+	module_cards_box = VBoxContainer.new()
 	module_cards_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	module_cards_box.add_theme_constant_override("separation", 14)
+	module_cards_box.add_theme_constant_override("separation", 10)
 	module_select_view.add_child(module_cards_box)
 
-	# 2) GAMEPLAY VIEW
+	# 2) GAMEPLAY VIEW (PORTRAIT STACK)
 	gameplay_view = VBoxContainer.new()
 	gameplay_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	gameplay_view.add_theme_constant_override("separation", 12)
+	gameplay_view.add_theme_constant_override("separation", 10)
 	body_margin.add_child(gameplay_view)
 
 	var ticket_card := PanelContainer.new()
 	ticket_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ticket_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 6, 18, 14))
+	ticket_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
 	gameplay_view.add_child(ticket_card)
 
 	var ticket_vbox := VBoxContainer.new()
@@ -463,36 +804,30 @@ func _build_ui() -> void:
 	ticket_top.add_theme_constant_override("separation", 12)
 	ticket_vbox.add_child(ticket_top)
 
-	var avatar_panel := PanelContainer.new()
-	avatar_panel.custom_minimum_size = Vector2(54, 54)
-	avatar_panel.add_theme_stylebox_override("panel", _make_box(Color("#e5dcc7"), Color("#7b705a"), 2, 6, 4, 4))
-	ticket_top.add_child(avatar_panel)
-
-	ticket_avatar_label = Label.new()
-	ticket_avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ticket_avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	ticket_avatar_label.add_theme_font_size_override("font_size", 28)
-	avatar_panel.add_child(ticket_avatar_label)
+	var portrait_box := _create_framed_image(Vector2(92, 92))
+	ticket_portrait_rect = portrait_box["rect"]
+	ticket_top.add_child(portrait_box["frame"])
 
 	var sender_vbox := VBoxContainer.new()
 	sender_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sender_vbox.add_theme_constant_override("separation", 2)
+	sender_vbox.add_theme_constant_override("separation", 4)
 	ticket_top.add_child(sender_vbox)
 
+	ticket_category_badge = Label.new()
+	ticket_category_badge.add_theme_font_size_override("font_size", 11)
+	sender_vbox.add_child(ticket_category_badge)
+
 	ticket_sender_label = Label.new()
+	ticket_sender_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ticket_sender_label.add_theme_font_size_override("font_size", 16)
 	ticket_sender_label.add_theme_color_override("font_color", Color("#1a1711"))
 	sender_vbox.add_child(ticket_sender_label)
 
 	ticket_role_label = Label.new()
+	ticket_role_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ticket_role_label.add_theme_font_size_override("font_size", 12)
 	ticket_role_label.add_theme_color_override("font_color", Color("#5a503e"))
 	sender_vbox.add_child(ticket_role_label)
-
-	ticket_category_badge = Label.new()
-	ticket_category_badge.add_theme_font_size_override("font_size", 11)
-	ticket_category_badge.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	ticket_top.add_child(ticket_category_badge)
 
 	var sep := HSeparator.new()
 	ticket_vbox.add_child(sep)
@@ -510,33 +845,29 @@ func _build_ui() -> void:
 	ticket_body_label.add_theme_color_override("font_color", Color("#252118"))
 	ticket_vbox.add_child(ticket_body_label)
 
-	# Choices container
+	# Choices container (thumb-friendly bottom buttons)
 	choices_box = VBoxContainer.new()
 	choices_box.add_theme_constant_override("separation", 8)
 	gameplay_view.add_child(choices_box)
 
 	# Result reaction panel
 	result_panel = PanelContainer.new()
-	result_panel.add_theme_stylebox_override("panel", _make_box(Color("#21261f"), Color("#596350"), 2, 6, 14, 12))
+	result_panel.add_theme_stylebox_override("panel", _make_box(Color("#21261f"), Color("#596350"), 2, 8, 14, 12))
 	gameplay_view.add_child(result_panel)
 
 	var res_vbox := VBoxContainer.new()
 	res_vbox.add_theme_constant_override("separation", 8)
 	result_panel.add_child(res_vbox)
 
-	var res_head := HBoxContainer.new()
-	res_vbox.add_child(res_head)
-
 	var res_title := Label.new()
 	res_title.text = "> REAKSI KANTOR"
 	res_title.add_theme_font_size_override("font_size", 12)
 	res_title.add_theme_color_override("font_color", Color("#d4a038"))
-	res_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	res_head.add_child(res_title)
+	res_vbox.add_child(res_title)
 
 	result_deltas_box = HBoxContainer.new()
-	result_deltas_box.add_theme_constant_override("separation", 8)
-	res_head.add_child(result_deltas_box)
+	result_deltas_box.add_theme_constant_override("separation", 10)
+	res_vbox.add_child(result_deltas_box)
 
 	result_reaction_label = Label.new()
 	result_reaction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -545,42 +876,41 @@ func _build_ui() -> void:
 	res_vbox.add_child(result_reaction_label)
 
 	result_module_note_label = Label.new()
+	result_module_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	result_module_note_label.add_theme_font_size_override("font_size", 12)
 	result_module_note_label.add_theme_color_override("font_color", Color("#e6c77a"))
 	res_vbox.add_child(result_module_note_label)
 
-	var next_row := HBoxContainer.new()
-	next_row.alignment = BoxContainer.ALIGNMENT_END
-	res_vbox.add_child(next_row)
-
 	next_button = Button.new()
+	next_button.custom_minimum_size = Vector2(0, 52)
 	next_button.text = "Kasus Berikutnya →"
+	next_button.add_theme_font_size_override("font_size", 15)
 	_style_button(next_button, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	next_button.pressed.connect(_next_case)
-	next_row.add_child(next_button)
+	res_vbox.add_child(next_button)
 
 	# Terminal log
 	var term_panel := PanelContainer.new()
-	term_panel.add_theme_stylebox_override("panel", _make_box(Color("#10130f"), Color("#32382e"), 1, 4, 10, 8))
+	term_panel.add_theme_stylebox_override("panel", _make_box(Color("#10130f"), Color("#32382e"), 1, 6, 10, 8))
 	gameplay_view.add_child(term_panel)
 
 	terminal_label = RichTextLabel.new()
 	terminal_label.bbcode_enabled = true
 	terminal_label.fit_content = true
 	terminal_label.scroll_active = false
-	terminal_label.custom_minimum_size = Vector2(0, 42)
-	terminal_label.add_theme_font_size_override("normal_font_size", 12)
+	terminal_label.custom_minimum_size = Vector2(0, 38)
+	terminal_label.add_theme_font_size_override("normal_font_size", 11)
 	term_panel.add_child(terminal_label)
 
-	# 3) END VIEW
+	# 3) END VIEW (PORTRAIT)
 	end_view = VBoxContainer.new()
 	end_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	end_view.alignment = BoxContainer.ALIGNMENT_CENTER
-	end_view.add_theme_constant_override("separation", 18)
+	end_view.add_theme_constant_override("separation", 14)
 	body_margin.add_child(end_view)
 
 	end_card = PanelContainer.new()
-	end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 6, 20, 18))
+	end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
 	end_view.add_child(end_card)
 
 	var end_vbox := VBoxContainer.new()
@@ -591,111 +921,125 @@ func _build_ui() -> void:
 	end_vbox.add_child(end_top)
 
 	end_header_label = Label.new()
-	end_header_label.add_theme_font_size_override("font_size", 12)
+	end_header_label.add_theme_font_size_override("font_size", 11)
 	end_header_label.add_theme_color_override("font_color", Color("#6a5e48"))
 	end_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	end_top.add_child(end_header_label)
 
 	end_stamp_label = Label.new()
-	end_stamp_label.add_theme_font_size_override("font_size", 12)
+	end_stamp_label.add_theme_font_size_override("font_size", 11)
 	end_top.add_child(end_stamp_label)
 
-	var end_main := HBoxContainer.new()
-	end_main.add_theme_constant_override("separation", 14)
-	end_vbox.add_child(end_main)
-
-	end_badge_label = Label.new()
-	end_badge_label.add_theme_font_size_override("font_size", 42)
-	end_main.add_child(end_badge_label)
-
-	var end_text_vbox := VBoxContainer.new()
-	end_text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	end_text_vbox.add_theme_constant_override("separation", 6)
-	end_main.add_child(end_text_vbox)
+	var end_art_box := _create_framed_image(Vector2(128, 128))
+	end_art_rect = end_art_box["rect"]
+	end_vbox.add_child(end_art_box["frame"])
 
 	end_title_label = Label.new()
+	end_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	end_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	end_title_label.add_theme_font_size_override("font_size", 20)
-	end_text_vbox.add_child(end_title_label)
+	end_title_label.add_theme_font_size_override("font_size", 19)
+	end_vbox.add_child(end_title_label)
 
 	end_summary_label = Label.new()
+	end_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	end_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	end_summary_label.add_theme_font_size_override("font_size", 14)
 	end_summary_label.add_theme_color_override("font_color", Color("#383226"))
-	end_text_vbox.add_child(end_summary_label)
+	end_vbox.add_child(end_summary_label)
 
 	var metrics_box := PanelContainer.new()
-	metrics_box.add_theme_stylebox_override("panel", _make_box(Color("#e8dfc9"), Color("#bcae8e"), 1, 4, 12, 10))
+	metrics_box.add_theme_stylebox_override("panel", _make_box(Color("#e8dfc9"), Color("#bcae8e"), 1, 6, 10, 10))
 	end_vbox.add_child(metrics_box)
 
 	end_metrics_label = Label.new()
 	end_metrics_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_metrics_label.add_theme_font_size_override("font_size", 15)
+	end_metrics_label.add_theme_font_size_override("font_size", 14)
 	end_metrics_label.add_theme_color_override("font_color", Color("#1e1b14"))
 	metrics_box.add_child(end_metrics_label)
 
 	end_footer_label = Label.new()
+	end_footer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	end_footer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	end_footer_label.add_theme_font_size_override("font_size", 12)
 	end_footer_label.add_theme_color_override("font_color", Color("#5a503e"))
 	end_vbox.add_child(end_footer_label)
 
-	var restart_row := HBoxContainer.new()
-	restart_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	end_view.add_child(restart_row)
+	var end_btn_box := VBoxContainer.new()
+	end_btn_box.add_theme_constant_override("separation", 8)
+	end_view.add_child(end_btn_box)
 
 	var restart_btn := Button.new()
+	restart_btn.custom_minimum_size = Vector2(0, 54)
 	restart_btn.text = "↻ Mulai Kuartal Baru"
+	restart_btn.add_theme_font_size_override("font_size", 15)
 	_style_button(restart_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	restart_btn.pressed.connect(start_new_run)
-	restart_row.add_child(restart_btn)
+	end_btn_box.add_child(restart_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.custom_minimum_size = Vector2(0, 46)
+	menu_btn.text = "🏠 Kembali ke Menu Utama"
+	menu_btn.add_theme_font_size_override("font_size", 13)
+	_style_button(menu_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#e8e3d3"))
+	menu_btn.pressed.connect(_go_main_menu)
+	end_btn_box.add_child(menu_btn)
 
 
 func _refresh_ui() -> void:
-	# Header status
-	if active_module.is_empty():
-		status_module_label.text = "MODUL: BELUM AKTIF"
-	else:
-		status_module_label.text = "%s %s" % [active_module["icon"], active_module["name"]]
+	_refresh_sound_buttons()
 
-	if phase == Phase.MODULE_SELECT:
-		status_case_label.text = "|  BOOT"
-	else:
-		status_case_label.text = "|  KASUS %d/%d" % [mini(current_case_index + 1, TOTAL_CASES), TOTAL_CASES]
+	var show_top_bar := (phase != Phase.MAIN_MENU and phase != Phase.STORY_INTRO)
+	top_panel.visible = show_top_bar
 
-	# Metric bars
-	var res_deltas: Dictionary = last_resolution.get("total_delta", {}) if phase == Phase.RESULT else {}
-	for k in ["profit", "kewarasan", "kemanusiaan"]:
-		var val := int(metrics.get(k, 50))
-		var is_danger := val <= 20
-		var bar: ProgressBar = metric_bars[k]
-		bar.value = val
-		var bar_color: Color = Color("#d9534f") if is_danger else METRIC_META[k]["color"]
-		bar.add_theme_stylebox_override("fill", _make_box(bar_color, bar_color, 0, 2, 0, 0))
-
-		var card: PanelContainer = metric_panels[k]
-		if is_danger:
-			card.add_theme_stylebox_override("panel", _make_box(Color("#2b1a19"), Color("#b94a48"), 1, 4, 10, 8))
+	if show_top_bar:
+		if active_module.is_empty():
+			status_module_label.text = "MODUL: BELUM AKTIF"
 		else:
-			card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 10, 8))
+			status_module_label.text = "MODUL AKTIF: %s %s" % [active_module["icon"], active_module["name"]]
 
-		var v_lbl: Label = metric_value_labels[k]
-		v_lbl.text = str(val)
-		v_lbl.add_theme_color_override("font_color", Color("#ff7b7b") if is_danger else Color("#f3ede0"))
-
-		var d_lbl: Label = metric_delta_labels[k]
-		var d := int(res_deltas.get(k, 0))
-		if d != 0:
-			d_lbl.text = "(%s%d)" % ["+" if d > 0 else "", d]
-			d_lbl.add_theme_color_override("font_color", Color("#7ae582") if d > 0 else Color("#ff7b7b"))
+		if phase == Phase.MODULE_SELECT:
+			status_case_label.text = "BOOT"
 		else:
-			d_lbl.text = ""
+			status_case_label.text = "KASUS %d/%d" % [mini(current_case_index + 1, TOTAL_CASES), TOTAL_CASES]
 
-	# Toggle views
+		var res_deltas: Dictionary = last_resolution.get("total_delta", {}) if phase == Phase.RESULT else {}
+		for k in ["profit", "kewarasan", "kemanusiaan"]:
+			var val := int(metrics.get(k, 50))
+			var is_danger := val <= 20
+			var bar: ProgressBar = metric_bars[k]
+			bar.value = val
+			var bar_color: Color = Color("#d9534f") if is_danger else METRIC_META[k]["color"]
+			bar.add_theme_stylebox_override("fill", _make_box(bar_color, bar_color, 0, 2, 0, 0))
+
+			var card: PanelContainer = metric_panels[k]
+			if is_danger:
+				card.add_theme_stylebox_override("panel", _make_box(Color("#2b1a19"), Color("#b94a48"), 1, 4, 8, 6))
+			else:
+				card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
+
+			var v_lbl: Label = metric_value_labels[k]
+			v_lbl.text = str(val)
+			v_lbl.add_theme_color_override("font_color", Color("#ff7b7b") if is_danger else Color("#f3ede0"))
+
+			var d_lbl: Label = metric_delta_labels[k]
+			var d := int(res_deltas.get(k, 0))
+			if d != 0:
+				d_lbl.text = "%s%d" % ["+" if d > 0 else "", d]
+				d_lbl.add_theme_color_override("font_color", Color("#7ae582") if d > 0 else Color("#ff7b7b"))
+			else:
+				d_lbl.text = ""
+
+	main_menu_view.visible = (phase == Phase.MAIN_MENU)
+	story_view.visible = (phase == Phase.STORY_INTRO)
 	module_select_view.visible = (phase == Phase.MODULE_SELECT)
 	gameplay_view.visible = (phase == Phase.PLAYING or phase == Phase.RESULT)
 	end_view.visible = (phase == Phase.VICTORY or phase == Phase.GAMEOVER)
 
-	if phase == Phase.MODULE_SELECT:
+	if phase == Phase.MAIN_MENU:
+		menu_mascot_rect.texture = _load_tex(MASCOT_IMG_PATH)
+	elif phase == Phase.STORY_INTRO:
+		_render_story_slide()
+	elif phase == Phase.MODULE_SELECT:
 		_render_module_select()
 	elif phase == Phase.PLAYING or phase == Phase.RESULT:
 		_render_gameplay()
@@ -703,7 +1047,18 @@ func _refresh_ui() -> void:
 		_render_end_screen()
 
 
+func _render_story_slide() -> void:
+	var slide: Dictionary = STORY_SLIDES[clampi(story_index, 0, STORY_SLIDES.size() - 1)]
+	story_tag_label.text = str(slide["tag"])
+	story_portrait_rect.texture = _load_tex(str(slide["portrait"]))
+	story_title_label.text = str(slide["title"])
+	story_body_label.text = str(slide["body"])
+	story_next_btn.text = "Pilih Modul AI →" if story_index + 1 >= STORY_SLIDES.size() else "Lanjut →"
+
+
 func _render_module_select() -> void:
+	module_mascot_rect.texture = _load_tex(MASCOT_IMG_PATH)
+
 	for child in module_cards_box.get_children():
 		child.queue_free()
 
@@ -711,9 +1066,10 @@ func _render_module_select() -> void:
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 132)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.text = "%s  %s  [%s]\n\n%s\n\n\"%s\"\n\n[ AKTIFKAN MODUL → ]" % [
+		btn.text = "%s  %s  [%s]\n%s\n\"%s\"   [ AKTIFKAN → ]" % [
 			mod["icon"],
 			mod["name"],
 			mod["code"],
@@ -729,8 +1085,8 @@ func _render_module_select() -> void:
 
 func _render_gameplay() -> void:
 	var scenario: Dictionary = deck[current_case_index]
-	ticket_avatar_label.text = str(scenario.get("avatar", "📄"))
-	ticket_sender_label.text = "%s  [%s]" % [scenario.get("sender_name", ""), scenario.get("ticket_code", "")]
+	ticket_portrait_rect.texture = _load_tex(str(scenario.get("portrait", "")))
+	ticket_sender_label.text = "%s [%s]" % [scenario.get("sender_name", ""), scenario.get("ticket_code", "")]
 	ticket_role_label.text = str(scenario.get("sender_role", ""))
 	var cat := str(scenario.get("category", "OPERASIONAL"))
 	ticket_category_badge.text = "[ %s ]" % cat
@@ -748,6 +1104,7 @@ func _render_gameplay() -> void:
 		for i in range(choices.size()):
 			var choice: Dictionary = choices[i]
 			var btn := Button.new()
+			btn.custom_minimum_size = Vector2(0, 56)
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			btn.text = "[%d]  %s" % [i + 1, choice.get("label", "")]
@@ -787,7 +1144,6 @@ func _render_gameplay() -> void:
 		else:
 			next_button.text = "Kasus Berikutnya →"
 
-	# Update terminal log
 	var recent := terminal_logs.slice(maxi(0, terminal_logs.size() - 2))
 	var bb := ""
 	for i in range(recent.size()):
@@ -800,29 +1156,29 @@ func _render_end_screen() -> void:
 	var is_victory := (phase == Phase.VICTORY)
 	if is_victory:
 		var v := _get_victory_title()
-		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 6, 20, 18))
+		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
 		end_header_label.text = "EVALUASI KUARTAL // LULUS"
 		end_stamp_label.text = "[ KUARTAL SELESAI ]"
 		end_stamp_label.add_theme_color_override("font_color", Color("#15803d"))
-		end_badge_label.text = v["badge"]
+		end_art_rect.texture = _load_tex(MASCOT_IMG_PATH)
 		end_title_label.text = "GELAR: %s" % v["title"]
 		end_title_label.add_theme_color_override("font_color", Color("#1a1711"))
 		end_summary_label.text = v["summary"]
 	else:
 		var s := _get_shutdown_info()
-		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#b94a48"), 2, 6, 20, 18))
+		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#b94a48"), 2, 8, 16, 16))
 		end_header_label.text = "SYSTEM HALT // %s" % s["code"]
 		end_stamp_label.text = "[ SERVER DICABUT ]"
 		end_stamp_label.add_theme_color_override("font_color", Color("#b91c1c"))
-		end_badge_label.text = "🔌"
+		end_art_rect.texture = _load_tex(SHUTDOWN_IMG_PATH)
 		end_title_label.text = s["headline"]
 		end_title_label.add_theme_color_override("font_color", Color("#8e1e1e"))
 		end_summary_label.text = s["detail"]
 
-	end_metrics_label.text = "💰 Profit: %d     |     🧠 Kewarasan: %d     |     🎭 Kemanusiaan: %d" % [
+	end_metrics_label.text = "💰 %d   |   🧠 %d   |   🎭 %d" % [
 		int(metrics["profit"]),
 		int(metrics["kewarasan"]),
 		int(metrics["kemanusiaan"]),
 	]
 	var mod_txt := "%s %s" % [active_module.get("icon", ""), active_module.get("name", "-")] if not active_module.is_empty() else "-"
-	end_footer_label.text = "Tiket diproses: %d/%d   •   Modul aktif: %s" % [processed_count, TOTAL_CASES, mod_txt]
+	end_footer_label.text = "Tiket: %d/%d  •  Modul: %s" % [processed_count, TOTAL_CASES, mod_txt]

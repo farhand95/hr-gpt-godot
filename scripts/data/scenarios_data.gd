@@ -10,6 +10,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Kevin Pratama",
 			"sender_role": "Pelamar — Senior Product Strategist",
 			"avatar": "🕶️",
+			"portrait": "res://assets/images/portrait_pelamar.png",
 			"subject": "Lamaran Kerja + Ekspektasi Gaji Rp30 Juta Nett",
 			"body": "Halo HRD! Saya fresh graduate jurusan Filsafat Perkopian. Portofolio belum ada, tapi saya jago bikin es kopi susu gula aren, bisa Canva dikit, dan punya aura pemimpin. Saya minta gaji Rp30 juta/bulan plus tunjangan macbook.",
 			"choices": [
@@ -43,6 +44,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Nadia Kusuma",
 			"sender_role": "Social Media Specialist",
 			"avatar": "😿",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "Izin Sakit Mendadak — Kondisi Mental Kucing Kritis",
 			"body": "Pagi Kak HRD, mohon maaf banget hari ini aku izin tidak masuk dulu. Kucingku si Mochi dari subuh nggak mau makan karena baru ditolak kucing persia sebelah rumah. Aku harus nemenin dia healing sambil nonton YouTube burung.",
 			"choices": [
@@ -76,6 +78,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Pak Hendro",
 			"sender_role": "CEO & Founder",
 			"avatar": "👔",
+			"portrait": "res://assets/images/portrait_bos.png",
 			"subject": "URGENT: Sprint Akhir Pekan (Semangat Kekeluargaan)",
 			"body": "HRD, tolong umumkan ke seluruh tim bahwa Sabtu-Minggu ini kita masuk penuh buat kejar target investor. Tidak ada uang lembur ya, tapi saya sudah siapkan gorengan 2 bungkus. Ingat, tekankan bahwa kita ini KELUARGA.",
 			"choices": [
@@ -109,6 +112,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Bimo (Anak Magang)",
 			"sender_role": "Intern Creative Content",
 			"avatar": "📱",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "Klarifikasi Konten TikTok \"A Day in My Life at Startup\"",
 			"body": "Kak HRD gawat!! Video TikTok aku yang estetik udah tembus 120 ribu views, tapi netizen pada zoom papan tulis di belakangku... Ternyata di situ tertulis password WiFi kantor, kode brankas pantry, sama slip gaji direksi. Aku harus gimana?!",
 			"choices": [
@@ -142,6 +146,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Mas Bagas",
 			"sender_role": "Senior Account Executive",
 			"avatar": "🍢",
+			"portrait": "res://assets/images/portrait_ops.png",
 			"subject": "Laporan Insiden Zoom Meeting dengan Klien VIP",
 			"body": "Bro HRD, tadi pas presentasi ke klien besar, mic gue lupa di-mute padahal gue lagi WFA di angkringan. Klien dengar jelas gue teriak \"Mas, sate ususnya dua sama es teh manis jangan kebanyakan es!\". Klien agak bengong, tapi deal-nya masih jalan.",
 			"choices": [
@@ -175,6 +180,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Ibu Ratna",
 			"sender_role": "Finance Manager",
 			"avatar": "🥛",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "KEHILANGAN ASET PRIBADI: Greek Yogurt Stroberi",
 			"body": "HRD, saya tidak main-main! Greek Yogurt merek impor milik saya di kulkas pantry hilang LAGI untuk ketiga kalinya minggu ini. Padahal sudah saya tempeli stiker \"YANG AMBIL BESOK PASTI PENSIUN DINI\". Tolong investigasi sekarang juga!",
 			"choices": [
@@ -208,6 +214,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Raka Mahendra",
 			"sender_role": "Business Development",
 			"avatar": "🧋",
+			"portrait": "res://assets/images/portrait_ops.png",
 			"subject": "Pengajuan Reimburse: Meeting Strategis (Rp490.000)",
 			"body": "Halo HRD, terlampir struk pembelian 14 cup kopi kekinian untuk \"brainstorming strategis lintas tim\". Catatan: struknya jam 21.30 malam di mall dekat rumah saya dan tanggalnya hari Minggu. Tolong segera di-approve ya!",
 			"choices": [
@@ -241,6 +248,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Mas Yoga",
 			"sender_role": "Lead SysAdmin & Backend",
 			"avatar": "💻",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "Ultimatum Penyesuaian Gaji atau Revolusi Tipografi",
 			"body": "Sudah 3 tahun saya pegang server, database, printer macet, sampai benerin AC ruang meeting. Gaji naik cuma Rp150 ribu. Kalau tidak ada penyesuaian layak bulan ini, seluruh dashboard klien dan invoice perusahaan akan saya ubah jadi font Comic Sans warna pink.",
 			"choices": [
@@ -274,6 +282,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Tim Marketing (5 Orang)",
 			"sender_role": "Divisi Growth & Campaign",
 			"avatar": "💐",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "Pengajuan Cuti Massal: Kondangan Eks-Lead di Jogja",
 			"body": "Permisi HRD tercinta, hari Jumat besok seluruh anggota tim Marketing (5 orang) mau izin cuti bareng ke Jogja buat datang ke nikahan Mas Dimas (mantan lead kami). Kebetulan Jumat itu ada peluncuran kampanye besar sih, tapi undangannya udah terlanjur dicetak buat kami semua...",
 			"choices": [
@@ -307,6 +316,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Pak Hendro",
 			"sender_role": "CEO & Founder",
 			"avatar": "📹",
+			"portrait": "res://assets/images/portrait_bos.png",
 			"subject": "Usulan Pemasangan CCTV Khusus Area Pantry & Kompor",
 			"body": "HRD, saya curiga produktivitas turun karena banyak yang kelamaan bikin Indomie dan ngegosip di pantry. Tolong siapkan pengumuman bahwa besok kita pasang CCTV HD plus timer otomatis 3 menit di area pantry.",
 			"choices": [
@@ -340,6 +350,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Siti Nurhaliza KW",
 			"sender_role": "Pelamar — Admin Operasional",
 			"avatar": "📚",
+			"portrait": "res://assets/images/portrait_pelamar.png",
 			"subject": "Berkas Lamaran_FINAL_REVISI_BANGKIT.pdf (48 Halaman)",
 			"body": "Selamat siang Kak HRD. Terlampir CV saya 48 halaman lengkap dari nilai raport SD, riwayat putus cinta, foto KTP selfie, sampai analisis kecocokan zodiak Leo saya dengan shio CEO perusahaan ini. Mohon dibaca halaman 37 ya Kak, penting banget!",
 			"choices": [
@@ -373,6 +384,7 @@ static func get_all() -> Array[Dictionary]:
 			"sender_name": "Dinda & Anak Produk",
 			"sender_role": "Product Designer",
 			"avatar": "🕵️‍♀️",
+			"portrait": "res://assets/images/portrait_karyawan.png",
 			"subject": "Kak HRD... Kok Balas Chatnya Kayak AI Sih?",
 			"body": "Halo Kak HRD, jujur aja nih kami di tim Produk lagi taruhan. Kemarin jam 02.14 pagi saya chat tanya soal BPJS, langsung dibalas dalam 0,1 detik pakai kalimat \"Halo Kak! Terima kasih telah menghubungi Departemen Sumber Daya Manusia 😊\". Kamu manusia asli kan...?",
 			"choices": [
