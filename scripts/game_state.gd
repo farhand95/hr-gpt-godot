@@ -69,13 +69,15 @@ static func compute_module_delta(
 	var trigger: String = str(active_module.get("trigger", ""))
 	var applies := false
 	if trigger == "on_choice":
-		var tags: Array = active_module.get("tags", [])
+		var raw_tags: Variant = active_module.get("tags", [])
+		var tags: Array = raw_tags if raw_tags is Array else []
 		applies = tags.has(choice.get("tag", ""))
 	elif trigger == "on_complete":
 		applies = true
 
 	if applies:
-		var mod_d: Dictionary = active_module.get("delta", {})
+		var raw_mod_d: Variant = active_module.get("delta", {})
+		var mod_d: Dictionary = raw_mod_d if raw_mod_d is Dictionary else {}
 		for k in metric_keys:
 			module_delta[k] += int(mod_d.get(k, 0))
 		notes.append(str(active_module.get("note", "")))
@@ -130,7 +132,8 @@ static func resolve_choice(
 	choice: Dictionary,
 	metric_keys: Array[String] = UIHelpers.METRIC_KEYS
 ) -> Dictionary:
-	var base_delta: Dictionary = choice.get("effects", {})
+	var raw_base_delta: Variant = choice.get("effects", {})
+	var base_delta: Dictionary = raw_base_delta if raw_base_delta is Dictionary else {}
 	var mod_result := compute_module_delta(active_module, choice, metric_keys)
 	var module_delta: Dictionary = mod_result["delta"]
 	var notes: Array[String] = mod_result["notes"]
