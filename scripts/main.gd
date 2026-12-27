@@ -3,9 +3,10 @@ extends Control
 const ModulesDataScript = preload("res://scripts/data/modules_data.gd")
 const ScenariosDataScript = preload("res://scripts/data/scenarios_data.gd")
 const UIHelpers = preload("res://scripts/ui_helpers.gd")
+const GameStateScript = preload("res://scripts/game_state.gd")
 
-const TOTAL_CASES := 10
-const INITIAL_METRIC := 50
+const TOTAL_CASES := GameStateScript.TOTAL_CASES
+const INITIAL_METRIC := GameStateScript.INITIAL_METRIC
 
 enum Phase {
 	MAIN_MENU,
@@ -140,29 +141,15 @@ func _refresh_sound_buttons() -> void:
 
 
 func _reset_run_data() -> void:
-	metrics = {
-		"profit": INITIAL_METRIC,
-		"kewarasan": INITIAL_METRIC,
-		"kemanusiaan": INITIAL_METRIC,
-	}
-
-	var all_scenarios := ScenariosDataScript.get_all()
-	all_scenarios.shuffle()
-	deck = []
-	for i in range(mini(TOTAL_CASES, all_scenarios.size())):
-		deck.append(all_scenarios[i])
-
-	var all_modules := ModulesDataScript.get_all()
-	all_modules.shuffle()
-	offered_modules = []
-	for i in range(mini(2, all_modules.size())):
-		offered_modules.append(all_modules[i])
-
-	active_module = {}
-	current_case_index = 0
-	processed_count = 0
-	last_resolution = {}
-	terminal_logs = ["BOOT: HR-GPT Mobile OS v0.94 siap. Pilih modul..."]
+	var state := GameStateScript.create_run_state(ScenariosDataScript.get_all(), ModulesDataScript.get_all())
+	metrics = state["metrics"]
+	deck = state["deck"]
+	offered_modules = state["offered_modules"]
+	active_module = state["active_module"]
+	current_case_index = state["current_case_index"]
+	processed_count = state["processed_count"]
+	last_resolution = state["last_resolution"]
+	terminal_logs = state["terminal_logs"]
 
 
 func _start_story_intro() -> void:
@@ -197,10 +184,9 @@ func _advance_story() -> void:
 	_play_sfx("click")
 	if story_index + 1 < UIHelpers.STORY_SLIDES.size():
 		story_index += 1
-		_refresh_ui()
 	else:
 		phase = Phase.MODULE_SELECT
-		_refresh_ui()
+	_refresh_ui()
 
 
 func _skip_story() -> void:
@@ -219,7 +205,7 @@ func _select_module(mod: Dictionary) -> void:
 
 
 func _get_deck_limit() -> int:
-	return mini(TOTAL_CASES, deck.size())
+	return GameStateScript.get_deck_limit(deck, TOTAL_CASES)
 
 
 func _choose_option(choice: Dictionary) -> void:
@@ -228,58 +214,12 @@ func _choose_option(choice: Dictionary) -> void:
 	if current_case_index < 0 or current_case_index >= deck.size():
 		return
 
-	var base_delta: Dictionary = choice.get("effects", {})
-	var module_delta := {"profit": 0, "kewarasan": 0, "kemanusiaan": 0}
-	var notes: Array[String] = []
-
-	if not active_module.is_empty():
-		var trigger: String = str(active_module.get("trigger", ""))
-		if trigger == "on_choice":
-			var tags: Array = active_module.get("tags", [])
-			if tags.has(choice.get("tag", "")):
-				var mod_d: Dictionary = active_module.get("delta", {})
-				for k in UIHelpers.METRIC_KEYS:
-					module_delta[k] += int(mod_d.get(k, 0))
-				notes.append(str(active_module.get("note", "")))
-		elif trigger == "on_complete":
-			var mod_d: Dictionary = active_module.get("delta", {})
-			for k in UIHelpers.METRIC_KEYS:
-				module_delta[k] += int(mod_d.get(k, 0))
-			notes.append(str(active_module.get("note", "")))
-
-	var total_delta := {
-		"profit": int(base_delta.get("profit", 0)) + int(module_delta["profit"]),
-		"kewarasan": int(base_delta.get("kewarasan", 0)) + int(module_delta["kewarasan"]),
-		"kemanusiaan": int(base_delta.get("kemanusiaan", 0)) + int(module_delta["kemanusiaan"]),
-	}
-
-	var net_sum := 0
-	for k in UIHelpers.METRIC_KEYS:
-		metrics[k] = clampi(int(metrics.get(k, 0)) + int(total_delta[k]), 0, 100)
-		net_sum += int(total_delta[k])
-
-	var module_note := " • ".join(notes) if notes.size() > 0 else ""
-	last_resolution = {
-		"choice_label": choice.get("label", ""),
-		"reaction": choice.get("reaction", ""),
-		"total_delta": total_delta,
-		"module_note": module_note,
-	}
+	var outcome := GameStateScript.resolve_choice(metrics, active_module, deck[current_case_index], choice)
+	metrics = outcome["metrics"]
+	last_resolution = outcome["resolution"]
 	processed_count += 1
-
-	var scenario: Dictionary = deck[current_case_index]
-	var log_line := "%s: %s" % [scenario.get("ticket_code", "TKT"), UIHelpers.format_delta_summary(total_delta)]
-	if not module_note.is_empty():
-		log_line += " (%s)" % module_note
-	_push_log(log_line)
-
-	var any_zero := UIHelpers.has_depleted_metric(metrics)
-	if any_zero or net_sum < -4:
-		_play_sfx("bad")
-	elif net_sum >= 6:
-		_play_sfx("good")
-	else:
-		_play_sfx("stamp")
+	_push_log(str(outcome["log_line"]))
+	_play_sfx(str(outcome["sfx"]))
 
 	phase = Phase.RESULT
 	_refresh_ui()
@@ -289,32 +229,26 @@ func _next_case() -> void:
 	if phase != Phase.RESULT:
 		return
 
-	if UIHelpers.has_depleted_metric(metrics):
+	var step := GameStateScript.evaluate_next_step(metrics, current_case_index, deck.size(), TOTAL_CASES)
+	if step == "gameover":
 		phase = Phase.GAMEOVER
 		var info := UIHelpers.get_shutdown_info(metrics)
 		_push_log("FATAL [%s]: %s" % [info.get("code", "ERR"), info.get("headline", "SYSTEM HALT")])
 		_play_sfx("shutdown")
-		_refresh_ui()
-		return
-
-	if current_case_index + 1 >= _get_deck_limit():
+	elif step == "victory":
 		phase = Phase.VICTORY
 		_push_log("OK: Kuartal selesai! Evaluasi akhir diterbitkan.")
 		_play_sfx("victory")
-		_refresh_ui()
-		return
-
-	current_case_index += 1
-	last_resolution = {}
-	phase = Phase.PLAYING
-	_play_sfx("click")
+	else:
+		current_case_index += 1
+		last_resolution = {}
+		phase = Phase.PLAYING
+		_play_sfx("click")
 	_refresh_ui()
 
 
 func _push_log(entry: String) -> void:
-	terminal_logs.append(entry)
-	if terminal_logs.size() > 6:
-		terminal_logs = terminal_logs.slice(terminal_logs.size() - 6)
+	terminal_logs = GameStateScript.append_terminal_log(terminal_logs, entry)
 
 
 # --- UI Construction (Vertical Mobile 540x960) ---
@@ -328,25 +262,21 @@ func _build_ui() -> void:
 
 	var safe_margin := MarginContainer.new()
 	safe_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	safe_margin.add_theme_constant_override("margin_left", 10)
-	safe_margin.add_theme_constant_override("margin_right", 10)
-	safe_margin.add_theme_constant_override("margin_top", 10)
-	safe_margin.add_theme_constant_override("margin_bottom", 10)
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		safe_margin.add_theme_constant_override(side, 10)
 	add_child(safe_margin)
 
-	var phone_shell := PanelContainer.new()
+	var phone_shell := UIHelpers.make_card(Color("#1b1f1a"), Color("#464e3f"), 2, 10, 0, 0)
 	phone_shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	phone_shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	phone_shell.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#1b1f1a"), Color("#464e3f"), 2, 10, 0, 0))
 	safe_margin.add_child(phone_shell)
 
 	var root_vbox := VBoxContainer.new()
 	root_vbox.add_theme_constant_override("separation", 0)
 	phone_shell.add_child(root_vbox)
 
-	# --- TOP BAR (VISIBLE IN GAMEPLAY/MODULE/END) ---
-	top_panel = PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#1e221d"), Color("#3a4035"), 1, 0, 12, 10))
+	# --- TOP BAR ---
+	top_panel = UIHelpers.make_card(Color("#1e221d"), Color("#3a4035"), 1, 0, 12, 10)
 	root_vbox.add_child(top_panel)
 
 	var top_vbox := VBoxContainer.new()
@@ -357,27 +287,18 @@ func _build_ui() -> void:
 	header_row.add_theme_constant_override("separation", 8)
 	top_vbox.add_child(header_row)
 
-	var title_lbl := Label.new()
-	title_lbl.text = "● HR-GPT OS v0.94"
-	title_lbl.add_theme_font_size_override("font_size", 14)
-	title_lbl.add_theme_color_override("font_color", Color("#e8e3d3"))
+	var title_lbl := UIHelpers.make_label("● HR-GPT OS v0.94", 14, Color("#e8e3d3"))
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_row.add_child(title_lbl)
 
-	status_case_label = Label.new()
-	status_case_label.text = "BOOT"
-	status_case_label.add_theme_font_size_override("font_size", 13)
-	status_case_label.add_theme_color_override("font_color", Color("#f3ede0"))
+	status_case_label = UIHelpers.make_label("BOOT", 13, Color("#f3ede0"))
 	header_row.add_child(status_case_label)
 
 	top_mute_button = UIHelpers.create_button("🔊", 13, Vector2(36, 28), Color("#242922"), Color("#2c3329"), Color("#464e3f"), Color("#f3ede0"), 6)
 	top_mute_button.pressed.connect(_toggle_sound)
 	header_row.add_child(top_mute_button)
 
-	status_module_label = Label.new()
-	status_module_label.text = "MODUL: BELUM AKTIF"
-	status_module_label.add_theme_font_size_override("font_size", 11)
-	status_module_label.add_theme_color_override("font_color", Color("#e6c77a"))
+	status_module_label = UIHelpers.make_label("MODUL: BELUM AKTIF", 11, Color("#e6c77a"))
 	top_vbox.add_child(status_module_label)
 
 	var metrics_row := HBoxContainer.new()
@@ -395,28 +316,27 @@ func _build_ui() -> void:
 	# --- BODY CONTAINER ---
 	var body_margin := MarginContainer.new()
 	body_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body_margin.add_theme_constant_override("margin_left", 14)
-	body_margin.add_theme_constant_override("margin_right", 14)
-	body_margin.add_theme_constant_override("margin_top", 14)
-	body_margin.add_theme_constant_override("margin_bottom", 14)
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		body_margin.add_theme_constant_override(side, 14)
 	root_vbox.add_child(body_margin)
 
-	# 0) MAIN MENU VIEW
+	_build_main_menu_view(body_margin)
+	_build_story_view(body_margin)
+	_build_module_select_view(body_margin)
+	_build_gameplay_view(body_margin)
+	_build_end_view(body_margin)
+
+
+func _build_main_menu_view(parent: Control) -> void:
 	main_menu_view = VBoxContainer.new()
 	main_menu_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_menu_view.alignment = BoxContainer.ALIGNMENT_CENTER
 	main_menu_view.add_theme_constant_override("separation", 18)
-	body_margin.add_child(main_menu_view)
+	parent.add_child(main_menu_view)
 
-	var menu_badge := Label.new()
-	menu_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_badge.text = "PT. MAJU MUNDUR SEJAHTERA TBK  //  TERMINAL HRD"
-	menu_badge.add_theme_font_size_override("font_size", 11)
-	menu_badge.add_theme_color_override("font_color", Color("#9ca494"))
-	main_menu_view.add_child(menu_badge)
+	main_menu_view.add_child(UIHelpers.make_label("PT. MAJU MUNDUR SEJAHTERA TBK  //  TERMINAL HRD", 11, Color("#9ca494"), HORIZONTAL_ALIGNMENT_CENTER))
 
-	var menu_hero_card := PanelContainer.new()
-	menu_hero_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 20))
+	var menu_hero_card := UIHelpers.make_card(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 20)
 	main_menu_view.add_child(menu_hero_card)
 
 	var menu_hero_vbox := VBoxContainer.new()
@@ -427,27 +347,12 @@ func _build_ui() -> void:
 	menu_mascot_rect = menu_mascot_box["rect"]
 	menu_hero_vbox.add_child(menu_mascot_box["frame"])
 
-	var game_title := Label.new()
-	game_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	game_title.text = "HR-GPT"
-	game_title.add_theme_font_size_override("font_size", 38)
-	game_title.add_theme_color_override("font_color", Color("#1b1811"))
-	menu_hero_vbox.add_child(game_title)
-
-	var game_sub := Label.new()
-	game_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	game_sub.text = "AI HR SIMULATOR"
-	game_sub.add_theme_font_size_override("font_size", 15)
-	game_sub.add_theme_color_override("font_color", Color("#9f332b"))
-	menu_hero_vbox.add_child(game_sub)
-
-	var game_tagline := Label.new()
-	game_tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	game_tagline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	game_tagline.text = "Dipaksa jadi HRD di kantor kacau.\nBertahan 10 kasus tanpa ketahuan kamu cuma bot!"
-	game_tagline.add_theme_font_size_override("font_size", 14)
-	game_tagline.add_theme_color_override("font_color", Color("#3c3629"))
-	menu_hero_vbox.add_child(game_tagline)
+	menu_hero_vbox.add_child(UIHelpers.make_label("HR-GPT", 38, Color("#1b1811"), HORIZONTAL_ALIGNMENT_CENTER))
+	menu_hero_vbox.add_child(UIHelpers.make_label("AI HR SIMULATOR", 15, Color("#9f332b"), HORIZONTAL_ALIGNMENT_CENTER))
+	menu_hero_vbox.add_child(UIHelpers.make_label(
+		"Dipaksa jadi HRD di kantor kacau.\nBertahan 10 kasus tanpa ketahuan kamu cuma bot!",
+		14, Color("#3c3629"), HORIZONTAL_ALIGNMENT_CENTER, true
+	))
 
 	var menu_btn_box := VBoxContainer.new()
 	menu_btn_box.add_theme_constant_override("separation", 10)
@@ -465,50 +370,34 @@ func _build_ui() -> void:
 	menu_sound_btn.pressed.connect(_toggle_sound)
 	menu_btn_box.add_child(menu_sound_btn)
 
-	var menu_ver := Label.new()
-	menu_ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_ver.text = "v0.94 Mobile Portrait Edition • Godot 4.7"
-	menu_ver.add_theme_font_size_override("font_size", 11)
-	menu_ver.add_theme_color_override("font_color", Color("#6b7365"))
-	main_menu_view.add_child(menu_ver)
+	main_menu_view.add_child(UIHelpers.make_label("v0.94 Mobile Portrait Edition • Godot 4.7", 11, Color("#6b7365"), HORIZONTAL_ALIGNMENT_CENTER))
 
-	# 0.5) STORY INTRO VIEW
+
+func _build_story_view(parent: Control) -> void:
 	story_view = VBoxContainer.new()
 	story_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	story_view.alignment = BoxContainer.ALIGNMENT_CENTER
 	story_view.add_theme_constant_override("separation", 18)
-	body_margin.add_child(story_view)
+	parent.add_child(story_view)
 
-	var story_card := PanelContainer.new()
-	story_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 18))
+	var story_card := UIHelpers.make_card(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 18)
 	story_view.add_child(story_card)
 
 	var story_vbox := VBoxContainer.new()
 	story_vbox.add_theme_constant_override("separation", 14)
 	story_card.add_child(story_vbox)
 
-	story_tag_label = Label.new()
-	story_tag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	story_tag_label.add_theme_font_size_override("font_size", 12)
-	story_tag_label.add_theme_color_override("font_color", Color("#9f332b"))
+	story_tag_label = UIHelpers.make_label("", 12, Color("#9f332b"), HORIZONTAL_ALIGNMENT_CENTER)
 	story_vbox.add_child(story_tag_label)
 
 	var story_art_box := UIHelpers.create_framed_image(Vector2(170, 170))
 	story_portrait_rect = story_art_box["rect"]
 	story_vbox.add_child(story_art_box["frame"])
 
-	story_title_label = Label.new()
-	story_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	story_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	story_title_label.add_theme_font_size_override("font_size", 21)
-	story_title_label.add_theme_color_override("font_color", Color("#1e1b14"))
+	story_title_label = UIHelpers.make_label("", 21, Color("#1e1b14"), HORIZONTAL_ALIGNMENT_CENTER, true)
 	story_vbox.add_child(story_title_label)
 
-	story_body_label = Label.new()
-	story_body_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	story_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	story_body_label.add_theme_font_size_override("font_size", 15)
-	story_body_label.add_theme_color_override("font_color", Color("#332d22"))
+	story_body_label = UIHelpers.make_label("", 15, Color("#332d22"), HORIZONTAL_ALIGNMENT_CENTER, true)
 	story_vbox.add_child(story_body_label)
 
 	var story_actions := HBoxContainer.new()
@@ -524,23 +413,19 @@ func _build_ui() -> void:
 	story_next_btn.pressed.connect(_advance_story)
 	story_actions.add_child(story_next_btn)
 
-	# 1) MODULE SELECT VIEW (VERTICAL STACK)
+
+func _build_module_select_view(parent: Control) -> void:
 	module_select_view = VBoxContainer.new()
 	module_select_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	module_select_view.add_theme_constant_override("separation", 12)
-	body_margin.add_child(module_select_view)
+	parent.add_child(module_select_view)
 
-	var intro_card := PanelContainer.new()
-	intro_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
+	var intro_card := UIHelpers.make_card(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14)
 	module_select_view.add_child(intro_card)
-
-	var intro_vbox := VBoxContainer.new()
-	intro_vbox.add_theme_constant_override("separation", 10)
-	intro_card.add_child(intro_vbox)
 
 	var intro_top := HBoxContainer.new()
 	intro_top.add_theme_constant_override("separation", 12)
-	intro_vbox.add_child(intro_top)
+	intro_card.add_child(intro_top)
 
 	var mascot_box := UIHelpers.create_framed_image(Vector2(92, 92))
 	module_mascot_rect = mascot_box["rect"]
@@ -551,46 +436,26 @@ func _build_ui() -> void:
 	intro_head_vbox.add_theme_constant_override("separation", 4)
 	intro_top.add_child(intro_head_vbox)
 
-	var intro_tag := Label.new()
-	intro_tag.text = "KALIBRASI KERNEL // HR-GPT"
-	intro_tag.add_theme_font_size_override("font_size", 11)
-	intro_tag.add_theme_color_override("font_color", Color("#9f332b"))
-	intro_head_vbox.add_child(intro_tag)
+	intro_head_vbox.add_child(UIHelpers.make_label("KALIBRASI KERNEL // HR-GPT", 11, Color("#9f332b")))
+	intro_head_vbox.add_child(UIHelpers.make_label("Pilih Modul Kepribadian", 19, Color("#1e1b14"), HORIZONTAL_ALIGNMENT_LEFT, true))
+	intro_head_vbox.add_child(UIHelpers.make_label("Memberikan efek pasif sepanjang kuartal (10 kasus).", 12, Color("#5a503e"), HORIZONTAL_ALIGNMENT_LEFT, true))
 
-	var intro_title := Label.new()
-	intro_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro_title.text = "Pilih Modul Kepribadian"
-	intro_title.add_theme_font_size_override("font_size", 19)
-	intro_title.add_theme_color_override("font_color", Color("#1e1b14"))
-	intro_head_vbox.add_child(intro_title)
-
-	var intro_sub := Label.new()
-	intro_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro_sub.text = "Memberikan efek pasif sepanjang kuartal (10 kasus)."
-	intro_sub.add_theme_font_size_override("font_size", 12)
-	intro_sub.add_theme_color_override("font_color", Color("#5a503e"))
-	intro_head_vbox.add_child(intro_sub)
-
-	var pick_lbl := Label.new()
-	pick_lbl.text = "> PILIH 1 MODUL AI KUARTAL INI:"
-	pick_lbl.add_theme_font_size_override("font_size", 13)
-	pick_lbl.add_theme_color_override("font_color", Color("#d4a038"))
-	module_select_view.add_child(pick_lbl)
+	module_select_view.add_child(UIHelpers.make_label("> PILIH 1 MODUL AI KUARTAL INI:", 13, Color("#d4a038")))
 
 	module_cards_box = VBoxContainer.new()
 	module_cards_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	module_cards_box.add_theme_constant_override("separation", 10)
 	module_select_view.add_child(module_cards_box)
 
-	# 2) GAMEPLAY VIEW (PORTRAIT STACK)
+
+func _build_gameplay_view(parent: Control) -> void:
 	gameplay_view = VBoxContainer.new()
 	gameplay_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	gameplay_view.add_theme_constant_override("separation", 10)
-	body_margin.add_child(gameplay_view)
+	parent.add_child(gameplay_view)
 
-	var ticket_card := PanelContainer.new()
+	var ticket_card := UIHelpers.make_card(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14)
 	ticket_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ticket_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
 	gameplay_view.add_child(ticket_card)
 
 	var ticket_vbox := VBoxContainer.new()
@@ -610,81 +475,52 @@ func _build_ui() -> void:
 	sender_vbox.add_theme_constant_override("separation", 4)
 	ticket_top.add_child(sender_vbox)
 
-	ticket_category_badge = Label.new()
-	ticket_category_badge.add_theme_font_size_override("font_size", 11)
+	ticket_category_badge = UIHelpers.make_label("", 11, Color("#5b21b6"))
 	sender_vbox.add_child(ticket_category_badge)
 
-	ticket_sender_label = Label.new()
-	ticket_sender_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ticket_sender_label.add_theme_font_size_override("font_size", 16)
-	ticket_sender_label.add_theme_color_override("font_color", Color("#1a1711"))
+	ticket_sender_label = UIHelpers.make_label("", 16, Color("#1a1711"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	sender_vbox.add_child(ticket_sender_label)
 
-	ticket_role_label = Label.new()
-	ticket_role_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ticket_role_label.add_theme_font_size_override("font_size", 12)
-	ticket_role_label.add_theme_color_override("font_color", Color("#5a503e"))
+	ticket_role_label = UIHelpers.make_label("", 12, Color("#5a503e"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	sender_vbox.add_child(ticket_role_label)
 
-	var sep := HSeparator.new()
-	ticket_vbox.add_child(sep)
+	ticket_vbox.add_child(HSeparator.new())
 
-	ticket_subject_label = Label.new()
-	ticket_subject_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ticket_subject_label.add_theme_font_size_override("font_size", 12)
-	ticket_subject_label.add_theme_color_override("font_color", Color("#6b5f49"))
+	ticket_subject_label = UIHelpers.make_label("", 12, Color("#6b5f49"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	ticket_vbox.add_child(ticket_subject_label)
 
-	ticket_body_label = Label.new()
-	ticket_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ticket_body_label = UIHelpers.make_label("", 15, Color("#252118"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	ticket_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ticket_body_label.add_theme_font_size_override("font_size", 15)
-	ticket_body_label.add_theme_color_override("font_color", Color("#252118"))
 	ticket_vbox.add_child(ticket_body_label)
 
-	# Choices container (thumb-friendly bottom buttons)
 	choices_box = VBoxContainer.new()
 	choices_box.add_theme_constant_override("separation", 8)
 	gameplay_view.add_child(choices_box)
 
-	# Result reaction panel
-	result_panel = PanelContainer.new()
-	result_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#21261f"), Color("#596350"), 2, 8, 14, 12))
+	result_panel = UIHelpers.make_card(Color("#21261f"), Color("#596350"), 2, 8, 14, 12)
 	gameplay_view.add_child(result_panel)
 
 	var res_vbox := VBoxContainer.new()
 	res_vbox.add_theme_constant_override("separation", 8)
 	result_panel.add_child(res_vbox)
 
-	var res_title := Label.new()
-	res_title.text = "> REAKSI KANTOR"
-	res_title.add_theme_font_size_override("font_size", 12)
-	res_title.add_theme_color_override("font_color", Color("#d4a038"))
-	res_vbox.add_child(res_title)
+	res_vbox.add_child(UIHelpers.make_label("> REAKSI KANTOR", 12, Color("#d4a038")))
 
 	result_deltas_box = HBoxContainer.new()
 	result_deltas_box.add_theme_constant_override("separation", 10)
 	res_vbox.add_child(result_deltas_box)
 
-	result_reaction_label = Label.new()
-	result_reaction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	result_reaction_label.add_theme_font_size_override("font_size", 14)
-	result_reaction_label.add_theme_color_override("font_color", Color("#efe9d8"))
+	result_reaction_label = UIHelpers.make_label("", 14, Color("#efe9d8"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	res_vbox.add_child(result_reaction_label)
 
-	result_module_note_label = Label.new()
-	result_module_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	result_module_note_label.add_theme_font_size_override("font_size", 12)
-	result_module_note_label.add_theme_color_override("font_color", Color("#e6c77a"))
+	result_module_note_label = UIHelpers.make_label("", 12, Color("#e6c77a"), HORIZONTAL_ALIGNMENT_LEFT, true)
 	res_vbox.add_child(result_module_note_label)
 
 	next_button = UIHelpers.create_button("Kasus Berikutnya →", 15, Vector2(0, 52), Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	next_button.pressed.connect(_next_case)
 	res_vbox.add_child(next_button)
 
-	# Terminal log
-	var term_panel := PanelContainer.new()
-	term_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#10130f"), Color("#32382e"), 1, 6, 10, 8))
+	var term_panel := UIHelpers.make_card(Color("#10130f"), Color("#32382e"), 1, 6, 10, 8)
 	gameplay_view.add_child(term_panel)
 
 	terminal_label = RichTextLabel.new()
@@ -695,15 +531,15 @@ func _build_ui() -> void:
 	terminal_label.add_theme_font_size_override("normal_font_size", 11)
 	term_panel.add_child(terminal_label)
 
-	# 3) END VIEW (PORTRAIT)
+
+func _build_end_view(parent: Control) -> void:
 	end_view = VBoxContainer.new()
 	end_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	end_view.alignment = BoxContainer.ALIGNMENT_CENTER
 	end_view.add_theme_constant_override("separation", 14)
-	body_margin.add_child(end_view)
+	parent.add_child(end_view)
 
-	end_card = PanelContainer.new()
-	end_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
+	end_card = UIHelpers.make_card(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16)
 	end_view.add_child(end_card)
 
 	var end_vbox := VBoxContainer.new()
@@ -713,48 +549,30 @@ func _build_ui() -> void:
 	var end_top := HBoxContainer.new()
 	end_vbox.add_child(end_top)
 
-	end_header_label = Label.new()
-	end_header_label.add_theme_font_size_override("font_size", 11)
-	end_header_label.add_theme_color_override("font_color", Color("#6a5e48"))
+	end_header_label = UIHelpers.make_label("", 11, Color("#6a5e48"))
 	end_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	end_top.add_child(end_header_label)
 
-	end_stamp_label = Label.new()
-	end_stamp_label.add_theme_font_size_override("font_size", 11)
+	end_stamp_label = UIHelpers.make_label("", 11, Color("#15803d"))
 	end_top.add_child(end_stamp_label)
 
 	var end_art_box := UIHelpers.create_framed_image(Vector2(128, 128))
 	end_art_rect = end_art_box["rect"]
 	end_vbox.add_child(end_art_box["frame"])
 
-	end_title_label = Label.new()
-	end_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	end_title_label.add_theme_font_size_override("font_size", 19)
+	end_title_label = UIHelpers.make_label("", 19, Color("#1a1711"), HORIZONTAL_ALIGNMENT_CENTER, true)
 	end_vbox.add_child(end_title_label)
 
-	end_summary_label = Label.new()
-	end_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	end_summary_label.add_theme_font_size_override("font_size", 14)
-	end_summary_label.add_theme_color_override("font_color", Color("#383226"))
+	end_summary_label = UIHelpers.make_label("", 14, Color("#383226"), HORIZONTAL_ALIGNMENT_CENTER, true)
 	end_vbox.add_child(end_summary_label)
 
-	var metrics_box := PanelContainer.new()
-	metrics_box.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#e8dfc9"), Color("#bcae8e"), 1, 6, 10, 10))
+	var metrics_box := UIHelpers.make_card(Color("#e8dfc9"), Color("#bcae8e"), 1, 6, 10, 10)
 	end_vbox.add_child(metrics_box)
 
-	end_metrics_label = Label.new()
-	end_metrics_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_metrics_label.add_theme_font_size_override("font_size", 14)
-	end_metrics_label.add_theme_color_override("font_color", Color("#1e1b14"))
+	end_metrics_label = UIHelpers.make_label("", 14, Color("#1e1b14"), HORIZONTAL_ALIGNMENT_CENTER)
 	metrics_box.add_child(end_metrics_label)
 
-	end_footer_label = Label.new()
-	end_footer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	end_footer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	end_footer_label.add_theme_font_size_override("font_size", 12)
-	end_footer_label.add_theme_color_override("font_color", Color("#5a503e"))
+	end_footer_label = UIHelpers.make_label("", 12, Color("#5a503e"), HORIZONTAL_ALIGNMENT_CENTER, true)
 	end_vbox.add_child(end_footer_label)
 
 	var end_btn_box := VBoxContainer.new()
@@ -777,17 +595,8 @@ func _refresh_ui() -> void:
 	top_panel.visible = show_top_bar
 
 	if show_top_bar:
-		if active_module.is_empty():
-			status_module_label.text = "MODUL: BELUM AKTIF"
-		else:
-			status_module_label.text = "MODUL AKTIF: %s %s" % [active_module.get("icon", ""), active_module.get("name", "")]
-
-		if phase == Phase.MODULE_SELECT:
-			status_case_label.text = "BOOT"
-		else:
-			var total := maxi(1, _get_deck_limit())
-			status_case_label.text = "KASUS %d/%d" % [mini(current_case_index + 1, total), total]
-
+		status_module_label.text = GameStateScript.format_active_module_status(active_module)
+		status_case_label.text = GameStateScript.format_case_status(phase == Phase.MODULE_SELECT, current_case_index, _get_deck_limit())
 		var res_deltas: Dictionary = last_resolution.get("total_delta", {}) if phase == Phase.RESULT else {}
 		for k in UIHelpers.METRIC_KEYS:
 			var val := int(metrics.get(k, 50))
@@ -798,10 +607,11 @@ func _refresh_ui() -> void:
 			bar.add_theme_stylebox_override("fill", UIHelpers.make_box(bar_color, bar_color, 0, 2, 0, 0))
 
 			var card: PanelContainer = metric_panels[k]
-			if is_danger:
-				card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#2b1a19"), Color("#b94a48"), 1, 4, 8, 6))
-			else:
-				card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
+			card.add_theme_stylebox_override("panel", UIHelpers.make_box(
+				Color("#2b1a19") if is_danger else Color("#161915"),
+				Color("#b94a48") if is_danger else Color("#33392f"),
+				1, 4, 8, 6
+			))
 
 			var v_lbl: Label = metric_value_labels[k]
 			v_lbl.text = str(val)
@@ -809,11 +619,9 @@ func _refresh_ui() -> void:
 
 			var d_lbl: Label = metric_delta_labels[k]
 			var d := int(res_deltas.get(k, 0))
+			d_lbl.text = "%s%d" % ["+" if d > 0 else "", d] if d != 0 else ""
 			if d != 0:
-				d_lbl.text = "%s%d" % ["+" if d > 0 else "", d]
 				d_lbl.add_theme_color_override("font_color", Color("#7ae582") if d > 0 else Color("#ff7b7b"))
-			else:
-				d_lbl.text = ""
 
 	main_menu_view.visible = (phase == Phase.MAIN_MENU)
 	story_view.visible = (phase == Phase.STORY_INTRO)
@@ -846,7 +654,6 @@ func _render_story_slide() -> void:
 
 func _render_module_select() -> void:
 	module_mascot_rect.texture = _load_tex(UIHelpers.MASCOT_IMG_PATH)
-
 	for child in module_cards_box.get_children():
 		child.queue_free()
 
@@ -857,13 +664,7 @@ func _render_module_select() -> void:
 		btn.custom_minimum_size = Vector2(0, 132)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.text = "%s  %s  [%s]\n%s\n\"%s\"   [ AKTIFKAN → ]" % [
-			mod.get("icon", ""),
-			mod.get("name", "Modul"),
-			mod.get("code", "MOD"),
-			mod.get("description", ""),
-			mod.get("flavor", ""),
-		]
+		btn.text = GameStateScript.format_module_card_text(mod)
 		btn.add_theme_font_size_override("font_size", 14)
 		UIHelpers.style_button(btn, Color("#242922"), Color("#2c3329"), Color("#4e5647"), Color("#f3ede0"))
 		var selected_mod: Dictionary = mod
@@ -910,40 +711,20 @@ func _render_gameplay() -> void:
 		for k in UIHelpers.METRIC_KEYS:
 			var d := int(total_delta.get(k, 0))
 			if d != 0:
-				var lbl := Label.new()
-				lbl.text = "%s %s %s%d" % [
-					UIHelpers.METRIC_META[k]["icon"],
-					UIHelpers.METRIC_META[k]["label"],
-					"+" if d > 0 else "",
-					d,
-				]
-				lbl.add_theme_font_size_override("font_size", 12)
-				lbl.add_theme_color_override("font_color", Color("#7ae582") if d > 0 else Color("#ff8585"))
-				result_deltas_box.add_child(lbl)
+				var txt := "%s %s %s%d" % [UIHelpers.METRIC_META[k]["icon"], UIHelpers.METRIC_META[k]["label"], "+" if d > 0 else "", d]
+				result_deltas_box.add_child(UIHelpers.make_label(txt, 12, Color("#7ae582") if d > 0 else Color("#ff8585")))
 
 		result_reaction_label.text = str(last_resolution.get("reaction", ""))
 		var note := str(last_resolution.get("module_note", ""))
 		result_module_note_label.visible = not note.is_empty()
 		result_module_note_label.text = "⚡ %s" % note
+		next_button.text = GameStateScript.format_next_button_text(UIHelpers.has_depleted_metric(metrics), current_case_index, _get_deck_limit())
 
-		if UIHelpers.has_depleted_metric(metrics):
-			next_button.text = "Lihat Status Server →"
-		elif current_case_index + 1 >= _get_deck_limit():
-			next_button.text = "Lihat Evaluasi Kuartal →"
-		else:
-			next_button.text = "Kasus Berikutnya →"
-
-	var recent := terminal_logs.slice(maxi(0, terminal_logs.size() - 2))
-	var bb := ""
-	for i in range(recent.size()):
-		var col := "#9bf0ad" if i == recent.size() - 1 else "#558f61"
-		bb += "[color=#d4a038]$[/color] [color=%s]%s[/color]\n" % [col, UIHelpers.escape_bbcode(recent[i])]
-	terminal_label.text = bb.strip_edges()
+	terminal_label.text = UIHelpers.build_terminal_bbcode(terminal_logs)
 
 
 func _render_end_screen() -> void:
-	var is_victory := (phase == Phase.VICTORY)
-	if is_victory:
+	if phase == Phase.VICTORY:
 		var v := UIHelpers.get_victory_title(metrics)
 		end_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
 		end_header_label.text = "EVALUASI KUARTAL // LULUS"
@@ -964,10 +745,5 @@ func _render_end_screen() -> void:
 		end_title_label.add_theme_color_override("font_color", Color("#8e1e1e"))
 		end_summary_label.text = s["detail"]
 
-	end_metrics_label.text = "💰 %d   |   🧠 %d   |   🎭 %d" % [
-		int(metrics.get("profit", 0)),
-		int(metrics.get("kewarasan", 0)),
-		int(metrics.get("kemanusiaan", 0)),
-	]
-	var mod_txt := "%s %s" % [active_module.get("icon", ""), active_module.get("name", "-")] if not active_module.is_empty() else "-"
-	end_footer_label.text = "Tiket: %d/%d  •  Modul: %s" % [processed_count, maxi(1, _get_deck_limit()), mod_txt]
+	end_metrics_label.text = GameStateScript.format_metrics_summary(metrics)
+	end_footer_label.text = GameStateScript.format_end_footer(processed_count, _get_deck_limit(), active_module)

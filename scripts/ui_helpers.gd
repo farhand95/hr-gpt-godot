@@ -55,6 +55,45 @@ static func escape_bbcode(text: String) -> String:
 	return text.replace("[", "[lb]")
 
 
+static func build_terminal_bbcode(logs: Array[String], max_recent := 2) -> String:
+	var recent := logs.slice(maxi(0, logs.size() - max_recent))
+	var bb := ""
+	for i in range(recent.size()):
+		var col := "#9bf0ad" if i == recent.size() - 1 else "#558f61"
+		bb += "[color=#d4a038]$[/color] [color=%s]%s[/color]\n" % [col, escape_bbcode(recent[i])]
+	return bb.strip_edges()
+
+
+static func make_label(
+	text: String,
+	font_size: int,
+	color: Color,
+	align := HORIZONTAL_ALIGNMENT_LEFT,
+	wrap := false
+) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = align
+	if wrap:
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	return lbl
+
+
+static func make_card(
+	bg: Color,
+	border: Color,
+	border_width := 2,
+	radius := 8,
+	pad_x := 14,
+	pad_y := 14
+) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", make_box(bg, border, border_width, radius, pad_x, pad_y))
+	return panel
+
+
 static func has_depleted_metric(metrics: Dictionary) -> bool:
 	for k in METRIC_KEYS:
 		if int(metrics.get(k, 0)) <= 0:
