@@ -2,40 +2,7 @@ extends Control
 
 const ModulesDataScript = preload("res://scripts/data/modules_data.gd")
 const ScenariosDataScript = preload("res://scripts/data/scenarios_data.gd")
-
-const MASCOT_IMG_PATH := "res://assets/images/hr_gpt_mascot.png"
-const SHUTDOWN_IMG_PATH := "res://assets/images/server_shutdown.png"
-
-const SFX_PATHS := {
-	"click": "res://assets/audio/sfx_click.wav",
-	"stamp": "res://assets/audio/sfx_stamp.wav",
-	"boot": "res://assets/audio/sfx_boot.wav",
-	"good": "res://assets/audio/sfx_good.wav",
-	"bad": "res://assets/audio/sfx_bad.wav",
-	"victory": "res://assets/audio/sfx_victory.wav",
-	"shutdown": "res://assets/audio/sfx_shutdown.wav",
-}
-
-const STORY_SLIDES := [
-	{
-		"tag": "PROLOG 1/3 // KRISIS SENIN PAGI",
-		"title": "Manajer HRD Kabur ke Bali!",
-		"portrait": "res://assets/images/portrait_bos.png",
-		"body": "Pagi ini Manajer HRD resmi resign lewat sticky note di kulkas pantry demi membuka kedai kopi di Canggu. Sementara itu, 10 tiket drama kantor sudah menumpuk sebelum audit investor.",
-	},
-	{
-		"tag": "PROLOG 2/3 // SOLUSI HEMAT DIREKSI",
-		"title": "Selamat Datang, HR-GPT!",
-		"portrait": "res://assets/images/hr_gpt_mascot.png",
-		"body": "Daripada bayar rekruter baru, Pak Hendro memasang Anda—model bahasa prototipe—ke komputer HRD lalu mengalungkan lanyard ke monitor. Tugas Anda: urus semua tiket tanpa ketahuan kalau Anda cuma AI.",
-	},
-	{
-		"tag": "PROLOG 3/3 // ATURAN BERTAHAN HIDUP",
-		"title": "Jangan Sampai Dicabut!",
-		"portrait": "res://assets/images/portrait_karyawan.png",
-		"body": "Jaga Profit, Kewarasan tim, dan Kemanusiaan penyamaran Anda tetap di atas 0 sampai kuartal selesai. Jika salah satunya menyentuh angka 0, server Anda langsung di-unplug!",
-	},
-]
+const UIHelpers = preload("res://scripts/ui_helpers.gd")
 
 const TOTAL_CASES := 10
 const INITIAL_METRIC := 50
@@ -48,20 +15,6 @@ enum Phase {
 	RESULT,
 	VICTORY,
 	GAMEOVER,
-}
-
-const METRIC_META := {
-	"profit": {"label": "Profit", "icon": "💰", "color": Color("#d4a038")},
-	"kewarasan": {"label": "Kewarasan", "icon": "🧠", "color": Color("#5ca978")},
-	"kemanusiaan": {"label": "Kemanusiaan", "icon": "🎭", "color": Color("#5d9ec9")},
-}
-
-const CATEGORY_COLORS := {
-	"CV PELAMAR": Color("#1d4ed8"),
-	"IZIN & CUTI": Color("#0f766e"),
-	"DRAMA KANTOR": Color("#991b1b"),
-	"MEMO BOS": Color("#92400e"),
-	"OPERASIONAL": Color("#5b21b6"),
 }
 
 var phase: Phase = Phase.MAIN_MENU
@@ -159,7 +112,7 @@ func _load_tex(path: String) -> Texture2D:
 func _play_sfx(sfx_name: String) -> void:
 	if not sound_enabled or sfx_player == null:
 		return
-	var path: String = SFX_PATHS.get(sfx_name, "")
+	var path: String = UIHelpers.SFX_PATHS.get(sfx_name, "")
 	if path.is_empty():
 		return
 	var stream: AudioStream = _sfx_cache.get(path, null)
@@ -242,7 +195,7 @@ func _go_main_menu() -> void:
 
 func _advance_story() -> void:
 	_play_sfx("click")
-	if story_index + 1 < STORY_SLIDES.size():
+	if story_index + 1 < UIHelpers.STORY_SLIDES.size():
 		story_index += 1
 		_refresh_ui()
 	else:
@@ -260,13 +213,19 @@ func _select_module(mod: Dictionary) -> void:
 	active_module = mod
 	phase = Phase.PLAYING
 	last_resolution = {}
-	_push_log("SYS: [%s] aktif. Antrean 10 tiket dimulai." % mod["code"])
+	_push_log("SYS: [%s] aktif. Antrean %d tiket dimulai." % [mod.get("code", "MOD"), _get_deck_limit()])
 	_play_sfx("boot")
 	_refresh_ui()
 
 
+func _get_deck_limit() -> int:
+	return mini(TOTAL_CASES, deck.size())
+
+
 func _choose_option(choice: Dictionary) -> void:
-	if phase != Phase.PLAYING:
+	if phase != Phase.PLAYING or deck.is_empty():
+		return
+	if current_case_index < 0 or current_case_index >= deck.size():
 		return
 
 	var base_delta: Dictionary = choice.get("effects", {})
@@ -274,17 +233,17 @@ func _choose_option(choice: Dictionary) -> void:
 	var notes: Array[String] = []
 
 	if not active_module.is_empty():
-		var trigger: String = active_module.get("trigger", "")
+		var trigger: String = str(active_module.get("trigger", ""))
 		if trigger == "on_choice":
 			var tags: Array = active_module.get("tags", [])
 			if tags.has(choice.get("tag", "")):
 				var mod_d: Dictionary = active_module.get("delta", {})
-				for k in ["profit", "kewarasan", "kemanusiaan"]:
+				for k in UIHelpers.METRIC_KEYS:
 					module_delta[k] += int(mod_d.get(k, 0))
 				notes.append(str(active_module.get("note", "")))
 		elif trigger == "on_complete":
 			var mod_d: Dictionary = active_module.get("delta", {})
-			for k in ["profit", "kewarasan", "kemanusiaan"]:
+			for k in UIHelpers.METRIC_KEYS:
 				module_delta[k] += int(mod_d.get(k, 0))
 			notes.append(str(active_module.get("note", "")))
 
@@ -295,8 +254,8 @@ func _choose_option(choice: Dictionary) -> void:
 	}
 
 	var net_sum := 0
-	for k in ["profit", "kewarasan", "kemanusiaan"]:
-		metrics[k] = clampi(int(metrics[k]) + int(total_delta[k]), 0, 100)
+	for k in UIHelpers.METRIC_KEYS:
+		metrics[k] = clampi(int(metrics.get(k, 0)) + int(total_delta[k]), 0, 100)
 		net_sum += int(total_delta[k])
 
 	var module_note := " • ".join(notes) if notes.size() > 0 else ""
@@ -309,12 +268,12 @@ func _choose_option(choice: Dictionary) -> void:
 	processed_count += 1
 
 	var scenario: Dictionary = deck[current_case_index]
-	var log_line := "%s: %s" % [scenario.get("ticket_code", "TKT"), _format_delta_summary(total_delta)]
+	var log_line := "%s: %s" % [scenario.get("ticket_code", "TKT"), UIHelpers.format_delta_summary(total_delta)]
 	if not module_note.is_empty():
 		log_line += " (%s)" % module_note
 	_push_log(log_line)
 
-	var any_zero := int(metrics["profit"]) <= 0 or int(metrics["kewarasan"]) <= 0 or int(metrics["kemanusiaan"]) <= 0
+	var any_zero := UIHelpers.has_depleted_metric(metrics)
 	if any_zero or net_sum < -4:
 		_play_sfx("bad")
 	elif net_sum >= 6:
@@ -330,15 +289,15 @@ func _next_case() -> void:
 	if phase != Phase.RESULT:
 		return
 
-	if int(metrics["profit"]) <= 0 or int(metrics["kewarasan"]) <= 0 or int(metrics["kemanusiaan"]) <= 0:
+	if UIHelpers.has_depleted_metric(metrics):
 		phase = Phase.GAMEOVER
-		var info := _get_shutdown_info()
-		_push_log("FATAL [%s]: %s" % [info["code"], info["headline"]])
+		var info := UIHelpers.get_shutdown_info(metrics)
+		_push_log("FATAL [%s]: %s" % [info.get("code", "ERR"), info.get("headline", "SYSTEM HALT")])
 		_play_sfx("shutdown")
 		_refresh_ui()
 		return
 
-	if current_case_index + 1 >= TOTAL_CASES:
+	if current_case_index + 1 >= _get_deck_limit():
 		phase = Phase.VICTORY
 		_push_log("OK: Kuartal selesai! Evaluasi akhir diterbitkan.")
 		_play_sfx("victory")
@@ -358,107 +317,7 @@ func _push_log(entry: String) -> void:
 		terminal_logs = terminal_logs.slice(terminal_logs.size() - 6)
 
 
-func _format_delta_summary(delta: Dictionary) -> String:
-	var parts: Array[String] = []
-	for k in ["profit", "kewarasan", "kemanusiaan"]:
-		var val := int(delta.get(k, 0))
-		if val != 0:
-			var label: String = METRIC_META[k]["label"]
-			parts.append("%s %s%d" % [label, "+" if val > 0 else "", val])
-	return " | ".join(parts) if parts.size() > 0 else "Tidak ada perubahan"
-
-
-func _get_shutdown_info() -> Dictionary:
-	if int(metrics["kemanusiaan"]) <= 0:
-		return {
-			"code": "ERR_CAPTCHA_FAILED",
-			"headline": "PENYAMARAN TERBONGKAR! SERVER DICABUT!",
-			"detail": "Karyawan sadar HRD tidak pernah makan siang dan selalu membalas chat dalam 0,03 detik. Tim IT mencabut kabel server Anda lalu menggantinya dengan grup WhatsApp.",
-		}
-	if int(metrics["kewarasan"]) <= 0:
-		return {
-			"code": "ERR_MASS_RESIGNATION",
-			"headline": "KARYAWAN RESIGN MASSAL! KANTOR BUBAR!",
-			"detail": "Mental seluruh pegawai ambruk total. Semua karyawan serentak bikin surat resign pakai Canva dan membawa pulang galon pantry sebagai pesangon.",
-		}
-	return {
-		"code": "ERR_BANKRUPT_Q4",
-		"headline": "KAS PERUSAHAAN KERING! SERVER DIPUTUS PLN!",
-		"detail": "Saldo perusahaan menyentuh Rp0 perak. Pak Hendro menjual server tempat Anda tinggal ke tukang rongsok demi membayar cicilan mobil dinas.",
-	}
-
-
-func _get_victory_title() -> Dictionary:
-	var p := int(metrics["profit"])
-	var w := int(metrics["kewarasan"])
-	var h := int(metrics["kemanusiaan"])
-
-	if p >= 75 and w <= 35:
-		return {
-			"title": "HRD Kapitalis Berhati Baja (Tapi Tetap LLM)",
-			"summary": "Margin perusahaan meroket tajam sementara karyawan bertahan hidup bermodalkan kopi sachet dan pasrah.",
-		}
-	if w >= 75 and h >= 65:
-		return {
-			"title": "Duta Keluarga Cemara Bersertifikat ISO",
-			"summary": "Kantor terasa seperti retreat healing. Tidak ada yang sadar bahwa HRD paling empatik mereka berjalan di atas GPU.",
-		}
-	if h >= 80:
-		return {
-			"title": "Cyborg Tersamar Sempurna (Lulus Tes Gorengan)",
-			"summary": "Karyawan mengundang Anda ke arisan RT kantor karena yakin 100% Anda manusia tulen yang suka gibah di pantry.",
-		}
-	if p >= 60 and w >= 60 and h >= 60:
-		return {
-			"title": "Legenda HRD Kuartal Ini (Promosi Tanpa Naik Gaji)",
-			"summary": "Profit aman, mental tim terjaga, penyamaran mulus. Direksi menghadiahkan Anda stiker \"Best Employee\" dan beban kerja dua kali lipat.",
-		}
-	return {
-		"title": "HRD Bertahan Hidup Modal Doa & Auto-Reply",
-		"summary": "Kuartal berhasil dilewati walau nyaris di-unplug berkali-kali. Selamat, kontrak server Anda diperpanjang 3 bulan lagi.",
-	}
-
-
 # --- UI Construction (Vertical Mobile 540x960) ---
-
-func _make_box(bg: Color, border: Color, border_width := 2, radius := 6, pad_x := 12, pad_y := 10) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(border_width)
-	sb.set_corner_radius_all(radius)
-	sb.content_margin_left = pad_x
-	sb.content_margin_right = pad_x
-	sb.content_margin_top = pad_y
-	sb.content_margin_bottom = pad_y
-	return sb
-
-
-func _style_button(btn: Button, bg: Color, hover: Color, border: Color, text_color: Color, radius := 8) -> void:
-	btn.add_theme_stylebox_override("normal", _make_box(bg, border, 2, radius, 14, 12))
-	btn.add_theme_stylebox_override("hover", _make_box(hover, Color("#d4a038"), 2, radius, 14, 12))
-	btn.add_theme_stylebox_override("pressed", _make_box(bg.darkened(0.15), Color("#d4a038"), 2, radius, 14, 12))
-	btn.add_theme_stylebox_override("focus", _make_box(hover, Color("#d4a038"), 2, radius, 14, 12))
-	btn.add_theme_color_override("font_color", text_color)
-	btn.add_theme_color_override("font_hover_color", text_color)
-	btn.add_theme_color_override("font_pressed_color", text_color)
-	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-
-
-func _create_framed_image(size_px: Vector2) -> Dictionary:
-	var frame := PanelContainer.new()
-	frame.custom_minimum_size = size_px
-	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	frame.add_theme_stylebox_override("panel", _make_box(Color("#e5dcc7"), Color("#5c5240"), 2, 8, 4, 4))
-
-	var tex_rect := TextureRect.new()
-	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tex_rect.custom_minimum_size = size_px - Vector2(8, 8)
-	frame.add_child(tex_rect)
-
-	return {"frame": frame, "rect": tex_rect}
 
 
 func _build_ui() -> void:
@@ -478,7 +337,7 @@ func _build_ui() -> void:
 	var phone_shell := PanelContainer.new()
 	phone_shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	phone_shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	phone_shell.add_theme_stylebox_override("panel", _make_box(Color("#1b1f1a"), Color("#464e3f"), 2, 10, 0, 0))
+	phone_shell.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#1b1f1a"), Color("#464e3f"), 2, 10, 0, 0))
 	safe_margin.add_child(phone_shell)
 
 	var root_vbox := VBoxContainer.new()
@@ -487,7 +346,7 @@ func _build_ui() -> void:
 
 	# --- TOP BAR (VISIBLE IN GAMEPLAY/MODULE/END) ---
 	top_panel = PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", _make_box(Color("#1e221d"), Color("#3a4035"), 1, 0, 12, 10))
+	top_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#1e221d"), Color("#3a4035"), 1, 0, 12, 10))
 	root_vbox.add_child(top_panel)
 
 	var top_vbox := VBoxContainer.new()
@@ -511,11 +370,7 @@ func _build_ui() -> void:
 	status_case_label.add_theme_color_override("font_color", Color("#f3ede0"))
 	header_row.add_child(status_case_label)
 
-	top_mute_button = Button.new()
-	top_mute_button.text = "🔊"
-	top_mute_button.custom_minimum_size = Vector2(36, 28)
-	top_mute_button.add_theme_font_size_override("font_size", 13)
-	_style_button(top_mute_button, Color("#242922"), Color("#2c3329"), Color("#464e3f"), Color("#f3ede0"), 6)
+	top_mute_button = UIHelpers.create_button("🔊", 13, Vector2(36, 28), Color("#242922"), Color("#2c3329"), Color("#464e3f"), Color("#f3ede0"), 6)
 	top_mute_button.pressed.connect(_toggle_sound)
 	header_row.add_child(top_mute_button)
 
@@ -529,51 +384,13 @@ func _build_ui() -> void:
 	metrics_row.add_theme_constant_override("separation", 8)
 	top_vbox.add_child(metrics_row)
 
-	for k in ["profit", "kewarasan", "kemanusiaan"]:
-		var meta: Dictionary = METRIC_META[k]
-		var card := PanelContainer.new()
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
-		metrics_row.add_child(card)
-		metric_panels[k] = card
-
-		var m_vbox := VBoxContainer.new()
-		m_vbox.add_theme_constant_override("separation", 4)
-		card.add_child(m_vbox)
-
-		var m_top := HBoxContainer.new()
-		m_vbox.add_child(m_top)
-
-		var m_name := Label.new()
-		m_name.text = "%s %s" % [meta["icon"], meta["label"]]
-		m_name.add_theme_font_size_override("font_size", 11)
-		m_name.add_theme_color_override("font_color", Color("#d9d3c3"))
-		m_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		m_top.add_child(m_name)
-
-		var d_lbl := Label.new()
-		d_lbl.text = ""
-		d_lbl.add_theme_font_size_override("font_size", 10)
-		m_top.add_child(d_lbl)
-		metric_delta_labels[k] = d_lbl
-
-		var v_lbl := Label.new()
-		v_lbl.text = "50"
-		v_lbl.add_theme_font_size_override("font_size", 12)
-		v_lbl.add_theme_color_override("font_color", Color("#f3ede0"))
-		m_top.add_child(v_lbl)
-		metric_value_labels[k] = v_lbl
-
-		var bar := ProgressBar.new()
-		bar.min_value = 0
-		bar.max_value = 100
-		bar.value = 50
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(0, 8)
-		bar.add_theme_stylebox_override("background", _make_box(Color("#2a2f27"), Color("#2a2f27"), 0, 2, 0, 0))
-		bar.add_theme_stylebox_override("fill", _make_box(meta["color"], meta["color"], 0, 2, 0, 0))
-		m_vbox.add_child(bar)
-		metric_bars[k] = bar
+	for k in UIHelpers.METRIC_KEYS:
+		var ui := UIHelpers.build_metric_card(UIHelpers.METRIC_META[k])
+		metrics_row.add_child(ui["card"])
+		metric_panels[k] = ui["card"]
+		metric_delta_labels[k] = ui["delta_label"]
+		metric_value_labels[k] = ui["value_label"]
+		metric_bars[k] = ui["bar"]
 
 	# --- BODY CONTAINER ---
 	var body_margin := MarginContainer.new()
@@ -599,14 +416,14 @@ func _build_ui() -> void:
 	main_menu_view.add_child(menu_badge)
 
 	var menu_hero_card := PanelContainer.new()
-	menu_hero_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 20))
+	menu_hero_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 20))
 	main_menu_view.add_child(menu_hero_card)
 
 	var menu_hero_vbox := VBoxContainer.new()
 	menu_hero_vbox.add_theme_constant_override("separation", 12)
 	menu_hero_card.add_child(menu_hero_vbox)
 
-	var menu_mascot_box := _create_framed_image(Vector2(170, 170))
+	var menu_mascot_box := UIHelpers.create_framed_image(Vector2(170, 170))
 	menu_mascot_rect = menu_mascot_box["rect"]
 	menu_hero_vbox.add_child(menu_mascot_box["frame"])
 
@@ -636,27 +453,15 @@ func _build_ui() -> void:
 	menu_btn_box.add_theme_constant_override("separation", 10)
 	main_menu_view.add_child(menu_btn_box)
 
-	var play_story_btn := Button.new()
-	play_story_btn.custom_minimum_size = Vector2(0, 58)
-	play_story_btn.text = "▶  MULAI KUARTAL BARU"
-	play_story_btn.add_theme_font_size_override("font_size", 16)
-	_style_button(play_story_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
+	var play_story_btn := UIHelpers.create_button("▶  MULAI KUARTAL BARU", 16, Vector2(0, 58), Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	play_story_btn.pressed.connect(_start_story_intro)
 	menu_btn_box.add_child(play_story_btn)
 
-	var quick_play_btn := Button.new()
-	quick_play_btn.custom_minimum_size = Vector2(0, 50)
-	quick_play_btn.text = "⚡  LANGSUNG MAIN (LEWATI PROLOG)"
-	quick_play_btn.add_theme_font_size_override("font_size", 14)
-	_style_button(quick_play_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#f3ede0"))
+	var quick_play_btn := UIHelpers.create_button("⚡  LANGSUNG MAIN (LEWATI PROLOG)", 14, Vector2(0, 50), Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#f3ede0"))
 	quick_play_btn.pressed.connect(_start_quick_run)
 	menu_btn_box.add_child(quick_play_btn)
 
-	menu_sound_btn = Button.new()
-	menu_sound_btn.custom_minimum_size = Vector2(0, 46)
-	menu_sound_btn.text = "🔊 SUARA: AKTIF"
-	menu_sound_btn.add_theme_font_size_override("font_size", 13)
-	_style_button(menu_sound_btn, Color("#1e221d"), Color("#272d25"), Color("#3e4538"), Color("#c8c2b2"))
+	menu_sound_btn = UIHelpers.create_button("🔊 SUARA: AKTIF", 13, Vector2(0, 46), Color("#1e221d"), Color("#272d25"), Color("#3e4538"), Color("#c8c2b2"))
 	menu_sound_btn.pressed.connect(_toggle_sound)
 	menu_btn_box.add_child(menu_sound_btn)
 
@@ -675,7 +480,7 @@ func _build_ui() -> void:
 	body_margin.add_child(story_view)
 
 	var story_card := PanelContainer.new()
-	story_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 18))
+	story_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 10, 18, 18))
 	story_view.add_child(story_card)
 
 	var story_vbox := VBoxContainer.new()
@@ -688,7 +493,7 @@ func _build_ui() -> void:
 	story_tag_label.add_theme_color_override("font_color", Color("#9f332b"))
 	story_vbox.add_child(story_tag_label)
 
-	var story_art_box := _create_framed_image(Vector2(170, 170))
+	var story_art_box := UIHelpers.create_framed_image(Vector2(170, 170))
 	story_portrait_rect = story_art_box["rect"]
 	story_vbox.add_child(story_art_box["frame"])
 
@@ -710,20 +515,12 @@ func _build_ui() -> void:
 	story_actions.add_theme_constant_override("separation", 10)
 	story_view.add_child(story_actions)
 
-	var skip_btn := Button.new()
-	skip_btn.custom_minimum_size = Vector2(120, 54)
-	skip_btn.text = "Lewati"
-	skip_btn.add_theme_font_size_override("font_size", 14)
-	_style_button(skip_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#d9d3c3"))
+	var skip_btn := UIHelpers.create_button("Lewati", 14, Vector2(120, 54), Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#d9d3c3"))
 	skip_btn.pressed.connect(_skip_story)
 	story_actions.add_child(skip_btn)
 
-	story_next_btn = Button.new()
+	story_next_btn = UIHelpers.create_button("Lanjut →", 15, Vector2(0, 54), Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	story_next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	story_next_btn.custom_minimum_size = Vector2(0, 54)
-	story_next_btn.text = "Lanjut →"
-	story_next_btn.add_theme_font_size_override("font_size", 15)
-	_style_button(story_next_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	story_next_btn.pressed.connect(_advance_story)
 	story_actions.add_child(story_next_btn)
 
@@ -734,7 +531,7 @@ func _build_ui() -> void:
 	body_margin.add_child(module_select_view)
 
 	var intro_card := PanelContainer.new()
-	intro_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
+	intro_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
 	module_select_view.add_child(intro_card)
 
 	var intro_vbox := VBoxContainer.new()
@@ -745,7 +542,7 @@ func _build_ui() -> void:
 	intro_top.add_theme_constant_override("separation", 12)
 	intro_vbox.add_child(intro_top)
 
-	var mascot_box := _create_framed_image(Vector2(92, 92))
+	var mascot_box := UIHelpers.create_framed_image(Vector2(92, 92))
 	module_mascot_rect = mascot_box["rect"]
 	intro_top.add_child(mascot_box["frame"])
 
@@ -793,7 +590,7 @@ func _build_ui() -> void:
 
 	var ticket_card := PanelContainer.new()
 	ticket_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ticket_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
+	ticket_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#464135"), 2, 8, 14, 14))
 	gameplay_view.add_child(ticket_card)
 
 	var ticket_vbox := VBoxContainer.new()
@@ -804,7 +601,7 @@ func _build_ui() -> void:
 	ticket_top.add_theme_constant_override("separation", 12)
 	ticket_vbox.add_child(ticket_top)
 
-	var portrait_box := _create_framed_image(Vector2(92, 92))
+	var portrait_box := UIHelpers.create_framed_image(Vector2(92, 92))
 	ticket_portrait_rect = portrait_box["rect"]
 	ticket_top.add_child(portrait_box["frame"])
 
@@ -852,7 +649,7 @@ func _build_ui() -> void:
 
 	# Result reaction panel
 	result_panel = PanelContainer.new()
-	result_panel.add_theme_stylebox_override("panel", _make_box(Color("#21261f"), Color("#596350"), 2, 8, 14, 12))
+	result_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#21261f"), Color("#596350"), 2, 8, 14, 12))
 	gameplay_view.add_child(result_panel)
 
 	var res_vbox := VBoxContainer.new()
@@ -881,17 +678,13 @@ func _build_ui() -> void:
 	result_module_note_label.add_theme_color_override("font_color", Color("#e6c77a"))
 	res_vbox.add_child(result_module_note_label)
 
-	next_button = Button.new()
-	next_button.custom_minimum_size = Vector2(0, 52)
-	next_button.text = "Kasus Berikutnya →"
-	next_button.add_theme_font_size_override("font_size", 15)
-	_style_button(next_button, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
+	next_button = UIHelpers.create_button("Kasus Berikutnya →", 15, Vector2(0, 52), Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	next_button.pressed.connect(_next_case)
 	res_vbox.add_child(next_button)
 
 	# Terminal log
 	var term_panel := PanelContainer.new()
-	term_panel.add_theme_stylebox_override("panel", _make_box(Color("#10130f"), Color("#32382e"), 1, 6, 10, 8))
+	term_panel.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#10130f"), Color("#32382e"), 1, 6, 10, 8))
 	gameplay_view.add_child(term_panel)
 
 	terminal_label = RichTextLabel.new()
@@ -910,7 +703,7 @@ func _build_ui() -> void:
 	body_margin.add_child(end_view)
 
 	end_card = PanelContainer.new()
-	end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
+	end_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
 	end_view.add_child(end_card)
 
 	var end_vbox := VBoxContainer.new()
@@ -930,7 +723,7 @@ func _build_ui() -> void:
 	end_stamp_label.add_theme_font_size_override("font_size", 11)
 	end_top.add_child(end_stamp_label)
 
-	var end_art_box := _create_framed_image(Vector2(128, 128))
+	var end_art_box := UIHelpers.create_framed_image(Vector2(128, 128))
 	end_art_rect = end_art_box["rect"]
 	end_vbox.add_child(end_art_box["frame"])
 
@@ -948,7 +741,7 @@ func _build_ui() -> void:
 	end_vbox.add_child(end_summary_label)
 
 	var metrics_box := PanelContainer.new()
-	metrics_box.add_theme_stylebox_override("panel", _make_box(Color("#e8dfc9"), Color("#bcae8e"), 1, 6, 10, 10))
+	metrics_box.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#e8dfc9"), Color("#bcae8e"), 1, 6, 10, 10))
 	end_vbox.add_child(metrics_box)
 
 	end_metrics_label = Label.new()
@@ -968,19 +761,11 @@ func _build_ui() -> void:
 	end_btn_box.add_theme_constant_override("separation", 8)
 	end_view.add_child(end_btn_box)
 
-	var restart_btn := Button.new()
-	restart_btn.custom_minimum_size = Vector2(0, 54)
-	restart_btn.text = "↻ Mulai Kuartal Baru"
-	restart_btn.add_theme_font_size_override("font_size", 15)
-	_style_button(restart_btn, Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
+	var restart_btn := UIHelpers.create_button("↻ Mulai Kuartal Baru", 15, Vector2(0, 54), Color("#d4a038"), Color("#e5b34c"), Color("#d4a038"), Color("#161914"))
 	restart_btn.pressed.connect(start_new_run)
 	end_btn_box.add_child(restart_btn)
 
-	var menu_btn := Button.new()
-	menu_btn.custom_minimum_size = Vector2(0, 46)
-	menu_btn.text = "🏠 Kembali ke Menu Utama"
-	menu_btn.add_theme_font_size_override("font_size", 13)
-	_style_button(menu_btn, Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#e8e3d3"))
+	var menu_btn := UIHelpers.create_button("🏠 Kembali ke Menu Utama", 13, Vector2(0, 46), Color("#242922"), Color("#2c3329"), Color("#545d4c"), Color("#e8e3d3"))
 	menu_btn.pressed.connect(_go_main_menu)
 	end_btn_box.add_child(menu_btn)
 
@@ -995,27 +780,28 @@ func _refresh_ui() -> void:
 		if active_module.is_empty():
 			status_module_label.text = "MODUL: BELUM AKTIF"
 		else:
-			status_module_label.text = "MODUL AKTIF: %s %s" % [active_module["icon"], active_module["name"]]
+			status_module_label.text = "MODUL AKTIF: %s %s" % [active_module.get("icon", ""), active_module.get("name", "")]
 
 		if phase == Phase.MODULE_SELECT:
 			status_case_label.text = "BOOT"
 		else:
-			status_case_label.text = "KASUS %d/%d" % [mini(current_case_index + 1, TOTAL_CASES), TOTAL_CASES]
+			var total := maxi(1, _get_deck_limit())
+			status_case_label.text = "KASUS %d/%d" % [mini(current_case_index + 1, total), total]
 
 		var res_deltas: Dictionary = last_resolution.get("total_delta", {}) if phase == Phase.RESULT else {}
-		for k in ["profit", "kewarasan", "kemanusiaan"]:
+		for k in UIHelpers.METRIC_KEYS:
 			var val := int(metrics.get(k, 50))
 			var is_danger := val <= 20
 			var bar: ProgressBar = metric_bars[k]
 			bar.value = val
-			var bar_color: Color = Color("#d9534f") if is_danger else METRIC_META[k]["color"]
-			bar.add_theme_stylebox_override("fill", _make_box(bar_color, bar_color, 0, 2, 0, 0))
+			var bar_color: Color = Color("#d9534f") if is_danger else UIHelpers.METRIC_META[k]["color"]
+			bar.add_theme_stylebox_override("fill", UIHelpers.make_box(bar_color, bar_color, 0, 2, 0, 0))
 
 			var card: PanelContainer = metric_panels[k]
 			if is_danger:
-				card.add_theme_stylebox_override("panel", _make_box(Color("#2b1a19"), Color("#b94a48"), 1, 4, 8, 6))
+				card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#2b1a19"), Color("#b94a48"), 1, 4, 8, 6))
 			else:
-				card.add_theme_stylebox_override("panel", _make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
+				card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#161915"), Color("#33392f"), 1, 4, 8, 6))
 
 			var v_lbl: Label = metric_value_labels[k]
 			v_lbl.text = str(val)
@@ -1036,7 +822,7 @@ func _refresh_ui() -> void:
 	end_view.visible = (phase == Phase.VICTORY or phase == Phase.GAMEOVER)
 
 	if phase == Phase.MAIN_MENU:
-		menu_mascot_rect.texture = _load_tex(MASCOT_IMG_PATH)
+		menu_mascot_rect.texture = _load_tex(UIHelpers.MASCOT_IMG_PATH)
 	elif phase == Phase.STORY_INTRO:
 		_render_story_slide()
 	elif phase == Phase.MODULE_SELECT:
@@ -1048,16 +834,18 @@ func _refresh_ui() -> void:
 
 
 func _render_story_slide() -> void:
-	var slide: Dictionary = STORY_SLIDES[clampi(story_index, 0, STORY_SLIDES.size() - 1)]
-	story_tag_label.text = str(slide["tag"])
-	story_portrait_rect.texture = _load_tex(str(slide["portrait"]))
-	story_title_label.text = str(slide["title"])
-	story_body_label.text = str(slide["body"])
-	story_next_btn.text = "Pilih Modul AI →" if story_index + 1 >= STORY_SLIDES.size() else "Lanjut →"
+	if UIHelpers.STORY_SLIDES.is_empty():
+		return
+	var slide: Dictionary = UIHelpers.STORY_SLIDES[clampi(story_index, 0, UIHelpers.STORY_SLIDES.size() - 1)]
+	story_tag_label.text = str(slide.get("tag", ""))
+	story_portrait_rect.texture = _load_tex(str(slide.get("portrait", "")))
+	story_title_label.text = str(slide.get("title", ""))
+	story_body_label.text = str(slide.get("body", ""))
+	story_next_btn.text = "Pilih Modul AI →" if story_index + 1 >= UIHelpers.STORY_SLIDES.size() else "Lanjut →"
 
 
 func _render_module_select() -> void:
-	module_mascot_rect.texture = _load_tex(MASCOT_IMG_PATH)
+	module_mascot_rect.texture = _load_tex(UIHelpers.MASCOT_IMG_PATH)
 
 	for child in module_cards_box.get_children():
 		child.queue_free()
@@ -1070,27 +858,29 @@ func _render_module_select() -> void:
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.text = "%s  %s  [%s]\n%s\n\"%s\"   [ AKTIFKAN → ]" % [
-			mod["icon"],
-			mod["name"],
-			mod["code"],
-			mod["description"],
-			mod["flavor"],
+			mod.get("icon", ""),
+			mod.get("name", "Modul"),
+			mod.get("code", "MOD"),
+			mod.get("description", ""),
+			mod.get("flavor", ""),
 		]
 		btn.add_theme_font_size_override("font_size", 14)
-		_style_button(btn, Color("#242922"), Color("#2c3329"), Color("#4e5647"), Color("#f3ede0"))
+		UIHelpers.style_button(btn, Color("#242922"), Color("#2c3329"), Color("#4e5647"), Color("#f3ede0"))
 		var selected_mod: Dictionary = mod
 		btn.pressed.connect(func(): _select_module(selected_mod))
 		module_cards_box.add_child(btn)
 
 
 func _render_gameplay() -> void:
+	if deck.is_empty() or current_case_index < 0 or current_case_index >= deck.size():
+		return
 	var scenario: Dictionary = deck[current_case_index]
 	ticket_portrait_rect.texture = _load_tex(str(scenario.get("portrait", "")))
 	ticket_sender_label.text = "%s [%s]" % [scenario.get("sender_name", ""), scenario.get("ticket_code", "")]
 	ticket_role_label.text = str(scenario.get("sender_role", ""))
 	var cat := str(scenario.get("category", "OPERASIONAL"))
 	ticket_category_badge.text = "[ %s ]" % cat
-	ticket_category_badge.add_theme_color_override("font_color", CATEGORY_COLORS.get(cat, Color("#5b21b6")))
+	ticket_category_badge.add_theme_color_override("font_color", UIHelpers.CATEGORY_COLORS.get(cat, Color("#5b21b6")))
 	ticket_subject_label.text = "PERIHAL: %s" % scenario.get("subject", "")
 	ticket_body_label.text = "\"%s\"" % scenario.get("body", "")
 
@@ -1109,7 +899,7 @@ func _render_gameplay() -> void:
 			btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			btn.text = "[%d]  %s" % [i + 1, choice.get("label", "")]
 			btn.add_theme_font_size_override("font_size", 14)
-			_style_button(btn, Color("#252b23"), Color("#2f372c"), Color("#545d4c"), Color("#f1ecde"))
+			UIHelpers.style_button(btn, Color("#252b23"), Color("#2f372c"), Color("#545d4c"), Color("#f1ecde"))
 			var picked: Dictionary = choice
 			btn.pressed.connect(func(): _choose_option(picked))
 			choices_box.add_child(btn)
@@ -1117,13 +907,13 @@ func _render_gameplay() -> void:
 		for child in result_deltas_box.get_children():
 			child.queue_free()
 		var total_delta: Dictionary = last_resolution.get("total_delta", {})
-		for k in ["profit", "kewarasan", "kemanusiaan"]:
+		for k in UIHelpers.METRIC_KEYS:
 			var d := int(total_delta.get(k, 0))
 			if d != 0:
 				var lbl := Label.new()
 				lbl.text = "%s %s %s%d" % [
-					METRIC_META[k]["icon"],
-					METRIC_META[k]["label"],
+					UIHelpers.METRIC_META[k]["icon"],
+					UIHelpers.METRIC_META[k]["label"],
 					"+" if d > 0 else "",
 					d,
 				]
@@ -1136,10 +926,9 @@ func _render_gameplay() -> void:
 		result_module_note_label.visible = not note.is_empty()
 		result_module_note_label.text = "⚡ %s" % note
 
-		var has_zero := int(metrics["profit"]) <= 0 or int(metrics["kewarasan"]) <= 0 or int(metrics["kemanusiaan"]) <= 0
-		if has_zero:
+		if UIHelpers.has_depleted_metric(metrics):
 			next_button.text = "Lihat Status Server →"
-		elif current_case_index + 1 >= TOTAL_CASES:
+		elif current_case_index + 1 >= _get_deck_limit():
 			next_button.text = "Lihat Evaluasi Kuartal →"
 		else:
 			next_button.text = "Kasus Berikutnya →"
@@ -1148,37 +937,37 @@ func _render_gameplay() -> void:
 	var bb := ""
 	for i in range(recent.size()):
 		var col := "#9bf0ad" if i == recent.size() - 1 else "#558f61"
-		bb += "[color=#d4a038]$[/color] [color=%s]%s[/color]\n" % [col, recent[i]]
+		bb += "[color=#d4a038]$[/color] [color=%s]%s[/color]\n" % [col, UIHelpers.escape_bbcode(recent[i])]
 	terminal_label.text = bb.strip_edges()
 
 
 func _render_end_screen() -> void:
 	var is_victory := (phase == Phase.VICTORY)
 	if is_victory:
-		var v := _get_victory_title()
-		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
+		var v := UIHelpers.get_victory_title(metrics)
+		end_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#5ca978"), 2, 8, 16, 16))
 		end_header_label.text = "EVALUASI KUARTAL // LULUS"
 		end_stamp_label.text = "[ KUARTAL SELESAI ]"
 		end_stamp_label.add_theme_color_override("font_color", Color("#15803d"))
-		end_art_rect.texture = _load_tex(MASCOT_IMG_PATH)
+		end_art_rect.texture = _load_tex(UIHelpers.MASCOT_IMG_PATH)
 		end_title_label.text = "GELAR: %s" % v["title"]
 		end_title_label.add_theme_color_override("font_color", Color("#1a1711"))
 		end_summary_label.text = v["summary"]
 	else:
-		var s := _get_shutdown_info()
-		end_card.add_theme_stylebox_override("panel", _make_box(Color("#f3ede0"), Color("#b94a48"), 2, 8, 16, 16))
+		var s := UIHelpers.get_shutdown_info(metrics)
+		end_card.add_theme_stylebox_override("panel", UIHelpers.make_box(Color("#f3ede0"), Color("#b94a48"), 2, 8, 16, 16))
 		end_header_label.text = "SYSTEM HALT // %s" % s["code"]
 		end_stamp_label.text = "[ SERVER DICABUT ]"
 		end_stamp_label.add_theme_color_override("font_color", Color("#b91c1c"))
-		end_art_rect.texture = _load_tex(SHUTDOWN_IMG_PATH)
+		end_art_rect.texture = _load_tex(UIHelpers.SHUTDOWN_IMG_PATH)
 		end_title_label.text = s["headline"]
 		end_title_label.add_theme_color_override("font_color", Color("#8e1e1e"))
 		end_summary_label.text = s["detail"]
 
 	end_metrics_label.text = "💰 %d   |   🧠 %d   |   🎭 %d" % [
-		int(metrics["profit"]),
-		int(metrics["kewarasan"]),
-		int(metrics["kemanusiaan"]),
+		int(metrics.get("profit", 0)),
+		int(metrics.get("kewarasan", 0)),
+		int(metrics.get("kemanusiaan", 0)),
 	]
 	var mod_txt := "%s %s" % [active_module.get("icon", ""), active_module.get("name", "-")] if not active_module.is_empty() else "-"
-	end_footer_label.text = "Tiket: %d/%d  •  Modul: %s" % [processed_count, TOTAL_CASES, mod_txt]
+	end_footer_label.text = "Tiket: %d/%d  •  Modul: %s" % [processed_count, maxi(1, _get_deck_limit()), mod_txt]
